@@ -1,21 +1,63 @@
-# NEI for VS
+# JEI for VS
 
-JEI/NEI-style item list and recipe viewer for Vintage Story 1.22.7. Replaces the handbook (which lags with large modpacks) with a lightweight list that opens next to the inventory.
+JEI-style item list and recipe viewer for Vintage Story 1.22.7. Replaces the handbook (which lags with large modpacks) with a lightweight list that opens next to the inventory. Nothing is added to the handbook: everything lives in the side window and the recipe view.
 
-## Features
+## Item list (opens with the inventory)
 
-- Item list opens with the inventory (Ctrl+O toggles this). H opens it on its own.
-- Search: plain text matches names, `@mod` matches mod id/name, `#code` matches item code, `-term` excludes.
-- **Craftable** toggle: show only items that have a recipe, or all items.
-- Left click or **R**: recipes for an item. Right click or **U**: uses of an item. Works on any hovered slot.
+- **Ctrl+O** toggles opening with the inventory. **H** opens the list on its own (or the recipes of the hovered item).
+- **Search**: words match in any order (`helve hammer` = `hammer helve`).
+  - `"copper ingot"`: exact phrase
+  - `@mod`: mod id or name
+  - `#code`: item code
+  - `$text`: tooltip text (built the first time you use it)
+  - `-term`: exclude
+  - `axe | pick`: either side
+- **Tabs**: **Items**, **Marks** (bookmarks), **Recent** (items you looked up, newest first). Both bookmarks and history are kept across sessions.
+- **Filter button** cycles through:
+  - **All**
+  - **Recipes**: only items that have a recipe
+  - **Craftable**: what you can craft right now from your inventory, open containers and storage within `StorageRadius` blocks. Refreshes every 3 s while it is shown.
+- **Mod dropdown**: show only one mod's items.
+- **Hover preview**: hover an item in the list to see its first recipe and its recipe and use counts. Hold **Shift** to preview any slot, including your inventory.
+- **Cheat mode**: the button only appears if you have the `give` privilege. Left click gives a full stack, right click gives one. It uses `/giveitem` and `/giveblock`, so the server checks every give.
+- Mouse wheel turns pages.
+
+## Recipe view
+
+- **Left click** or **R**: recipes for an item. **Right click** or **U**: uses of an item. Both work on any hovered slot, including your own inventory.
+- **A** over any item, or the **+B / -B** button, toggles a bookmark.
+- **Recipes / Uses** swaps between the two lists for the current item. **Back** returns to the previous item.
 - Recipe types: crafting grid, smelting/cooking/baking/firing, knapping, clay forming, smithing, alloys, barrel, quern, pulverizer.
-- **+1** / **All** fill the crafting grid from hotbar and backpack. Missing ingredients are tinted red.
-- [TSearch](https://github.com/Xander009/TSearch) works on every item in the list and recipe view (press T).
-- Everything is indexed once at world load; opening the list only renders one page.
+- A **workstation** slot (firepit, anvil, barrel, quern, …) appears next to each category. Click it for its own recipes.
+- Wildcard ingredients cycle through their variants. Hold **Shift** to pause cycling.
+- **+1** / **All** fill the crafting grid from your hotbar, your backpack and any container you have open. Shift-click **+1** to fill as many crafts as possible.
+- Ingredient tints:
+  - **red**: missing
+  - **amber**: only in nearby storage, so go and get it
+
+All hotkeys can be rebound in the game's controls menu.
 
 ## Config
 
-`VintagestoryData/ModConfig/neiforvs.json`: `ReplaceHandbook`, `ShowWithInventory`, `CraftableOnly`, `MaxColumns`, `CycleMs`.
+`VintagestoryData/ModConfig/jeiforvs.json`:
+
+| Key | Default | |
+|---|---|---|
+| `ReplaceHandbook` | `true` | H / Shift+H open JEI instead of the handbook |
+| `ShowWithInventory` | `true` | open the list with the inventory |
+| `Filter` | `All` | `All`, `HasRecipe`, `CraftableNow` |
+| `MaxColumns` | `10` | upper limit for list columns |
+| `CycleMs` | `1000` | ingredient cycle speed |
+| `StorageRadius` | `20` | blocks scanned for nearby storage (0 = off) |
+| `HoverPreview`, `HoverPreviewMs` | `true`, `400` | recipe preview on hover |
+| `CheatMode` | `false` | |
+| `Bookmarks`, `History`, `HistorySize` | | |
+
+## Limits
+
+- Nearby storage is counted only, never pulled from: the client can't move items out of a container that isn't open. Open the chest, then press **+1** / **All**.
+- "Craftable" covers crafting-grid recipes only.
+- The anvil and clay-forming pickers in the world are unchanged. Their recipes are in the recipe view.
 
 ## Building
 
@@ -35,4 +77,4 @@ Or point `-p:GameRefs=<folder>` at a folder containing them. Then:
 dotnet build -c Release
 ```
 
-The zip is written to `%APPDATA%\VintagestoryData\Mods\NeiForVS.zip` (override with `-p:ModOutputDir=<folder>`).
+The zip is written to `VintagestoryData/Mods/JeiForVS.zip` (override with `-p:ModOutputDir=<folder>`).

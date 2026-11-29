@@ -6,7 +6,7 @@ using Vintagestory.API.Common;
 using Vintagestory.API.Config;
 using Vintagestory.GameContent;
 
-namespace NeiForVS
+namespace JeiForVS
 {
     /// <summary>One recipe input cell: a fixed stack or a (possibly wildcard / tag) crafting ingredient.</summary>
     public class Ing
@@ -126,7 +126,7 @@ namespace NeiForVS
         private void Safe(string what, Action a)
         {
             try { a(); }
-            catch (Exception ex) { capi.Logger.Warning("[NEI for VS] Could not index {0} recipes: {1}", what, ex); }
+            catch (Exception ex) { capi.Logger.Warning("[JEI for VS] Could not index {0} recipes: {1}", what, ex); }
         }
 
         private void Add(RecipeEntry e)
@@ -256,9 +256,38 @@ namespace NeiForVS
             if (js == null) return null;
             if (js.ResolvedItemstack == null)
             {
-                try { js.Resolve(capi.World, "NEI for VS", false); } catch { }
+                try { js.Resolve(capi.World, "JEI for VS", false); } catch { }
             }
             return js.ResolvedItemstack;
+        }
+
+        /// <summary>Crafting-grid recipes only (for "craftable now").</summary>
+        public IEnumerable<RecipeEntry> GridEntries => all.Where(e => e.Grid != null);
+
+        // Workstation / tool shown above each category, like JEI recipe catalysts. Looked up by code prefix
+        // because exact codes carry material variants; categories without a sensible station have none.
+        private static readonly Dictionary<string, string[]> CatalystCodes = new()
+        {
+            ["Smelting"] = new[] { "firepit" },
+            ["Cooking"] = new[] { "firepit" },
+            ["Baking"] = new[] { "clayoven" },
+            ["Converting"] = new[] { "firepit" },
+            ["Knapping"] = new[] { "flint" },
+            ["Clay forming"] = new[] { "clay-" },
+            ["Smithing"] = new[] { "anvil-" },
+            ["Alloying"] = new[] { "crucible-" },
+            ["Barrel"] = new[] { "barrel" },
+            ["Grinding"] = new[] { "quern-" },
+            ["Crushing"] = new[] { "pulverizerframe", "pulverizer" },
+        };
+        private readonly Dictionary<string, ItemStack> catalysts = new();
+
+        public ItemStack Catalyst(string category)
+        {
+            if (catalysts.TryGetValue(category, out ItemStack s)) return s;
+            s = CatalystCodes.TryGetValue(category, out string[] codes) ? items.FindByCodePrefix(codes) : null;
+            catalysts[category] = s;
+            return s;
         }
 
         public bool HasRecipe(ItemStack stack) => stack?.Collectible != null && byOutput.ContainsKey(stack.Collectible);

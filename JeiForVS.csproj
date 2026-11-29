@@ -3,8 +3,8 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>disable</Nullable>
-    <AssemblyName>NeiForVS</AssemblyName>
-    <RootNamespace>NeiForVS</RootNamespace>
+    <AssemblyName>JeiForVS</AssemblyName>
+    <RootNamespace>JeiForVS</RootNamespace>
     <Optimize>true</Optimize>
     <LangVersion>latest</LangVersion>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
@@ -35,7 +35,7 @@
       Condition="!$([MSBuild]::IsOSPlatform('Windows'))"
       Command="cd '$(MSBuildProjectDirectory)' &amp;&amp; zip -j '$(ModOutputDir)/$(AssemblyName).zip' '$(OutputPath)$(AssemblyName).dll' resources/modinfo.json"
     />
-    <Message Text="=== NeiForVS installed to $(ModOutputDir)/$(AssemblyName).zip ===" Importance="High" />
+    <Message Text="=== JEI for VS installed to $(ModOutputDir)/$(AssemblyName).zip ===" Importance="High" />
   </Target>
 
 </Project>
