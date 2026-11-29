@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <AssemblyName>NeiForVS</AssemblyName>
+    <RootNamespace>NeiForVS</RootNamespace>
+    <Optimize>true</Optimize>
+    <LangVersion>latest</LangVersion>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+
+    <!-- Compiled against the official 1.22.7 game DLLs in refs/1.22.7 (from the 1.22.7 server package). -->
+    <GameRefs Condition="'$(GameRefs)' == ''">$(MSBuildProjectDirectory)\refs\1.22.7</GameRefs>
+
+    <ModOutputDir Condition="'$(ModOutputDir)' == '' And $([MSBuild]::IsOSPlatform('Windows'))">$(APPDATA)\VintagestoryData\Mods</ModOutputDir>
+    <ModOutputDir Condition="'$(ModOutputDir)' == '' And $([MSBuild]::IsOSPlatform('Linux'))">$(HOME)/.config/VintagestoryData/Mods</ModOutputDir>
+    <ModOutputDir Condition="'$(ModOutputDir)' == '' And $([MSBuild]::IsOSPlatform('OSX'))">$(HOME)/Library/Application Support/VintagestoryData/Mods</ModOutputDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="VintagestoryAPI"><HintPath>$(GameRefs)\VintagestoryAPI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="VSSurvivalMod"><HintPath>$(GameRefs)\VSSurvivalMod.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="VSEssentials"><HintPath>$(GameRefs)\VSEssentials.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="cairo-sharp"><HintPath>$(GameRefs)\cairo-sharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Newtonsoft.Json"><HintPath>$(GameRefs)\Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+
+  <Target Name="PackMod" AfterTargets="Build">
+    <MakeDir Directories="$(ModOutputDir)" Condition="!Exists('$(ModOutputDir)')" />
+    <Exec
+      Condition="$([MSBuild]::IsOSPlatform('Windows'))"
+      Command="powershell -NoProfile -Command &quot;Compress-Archive -Force -Path '$(OutputPath)$(AssemblyName).dll','resources\modinfo.json' -DestinationPath '$(ModOutputDir)\$(AssemblyName).zip'&quot;"
+    />
+    <Exec
+      Condition="!$([MSBuild]::IsOSPlatform('Windows'))"
+      Command="cd '$(MSBuildProjectDirectory)' &amp;&amp; zip -j '$(ModOutputDir)/$(AssemblyName).zip' '$(OutputPath)$(AssemblyName).dll' resources/modinfo.json"
+    />
+    <Message Text="=== NeiForVS installed to $(ModOutputDir)/$(AssemblyName).zip ===" Importance="High" />
+  </Target>
+
+</Project>

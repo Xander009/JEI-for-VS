@@ -1,0 +1,12 @@
+# Build output
+bin/
+obj/
+*.user
+.vs/
+.vscode/
+
+# Vintage Story game DLLs are proprietary; copy them locally (see README)
+refs/
+
+# Personal notes
+NEI for VS.txt

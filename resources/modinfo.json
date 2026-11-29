@@ -1,0 +1,14 @@
+{
+  "type": "code",
+  "modid": "neiforvs",
+  "name": "NEI for VS",
+  "description": "JEI/NEI-style item list and recipe viewer that replaces the laggy handbook. Opens next to the inventory, searchable (@mod, #code, -exclude), shows recipes (R / left click) and uses (U / right click), and fills the crafting grid from your inventory with one click. Works with TSearch: press T over any item in the list or recipe view.",
+  "authors": ["Alex"],
+  "version": "1.0.0",
+  "dependencies": {
+    "game": "1.22.7"
+  },
+  "side": "client",
+  "requiredOnClient": true,
+  "requiredOnServer": false
+}
