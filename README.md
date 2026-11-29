@@ -1,6 +1,6 @@
 # JEI for VS
 
-JEI-style item list and recipe viewer for Vintage Story 1.22.7. Replaces the handbook (which lags with large modpacks) with a lightweight list that opens next to the inventory. Nothing is added to the handbook: everything lives in the side window and the recipe view.
+JEI-style item list and recipe viewer for Vintage Story 1.22.7. Replaces the handbook with a lightweight list that opens next to the inventory. Nothing is added to the handbook: everything lives in the side window and the recipe view.
 
 ## Item list (opens with the inventory)
 
