@@ -16,6 +16,7 @@ namespace JeiForVS
         public readonly int Qty;
         public readonly bool IsTool;
         private ItemStack[] alts;
+        private List<CraftingRecipeIngredient> others; // other accepted tools, from recipes merged into this one
 
         public Ing(ItemStack fixedStack, int qty)
         {
@@ -27,18 +28,43 @@ namespace JeiForVS
         {
             Cri = cri;
             Qty = Math.Max(1, qty);
-            IsTool = cri.IsTool;
+            IsTool = NotConsumed(cri);
         }
 
-        private bool IsExact => Fixed != null || (Cri.ResolvedItemStack != null && Cri.MatchingType == EnumRecipeMatchType.Exact);
+        /// <summary>
+        /// True for tools like saws: kept on crafting, only losing durability. The client gets recipes over the network,
+        /// which carries Consume but not IsTool, so cri.IsTool alone is always false there.
+        /// </summary>
+        public static bool NotConsumed(CraftingRecipeIngredient cri)
+        {
+            if (cri.IsTool) return true;
+            try { return !cri.GetConsumeProperties().Consume; }
+            catch { return !cri.Consume; }
+        }
+
+        /// <summary>Accept another tool here too (recipes that differ only in which tool they take are shown as one).</summary>
+        public void AddAlternative(CraftingRecipeIngredient cri)
+        {
+            (others ??= new List<CraftingRecipeIngredient>()).Add(cri);
+            alts = null;
+        }
+
+        private bool IsExact => Fixed != null || (others == null && Cri.ResolvedItemStack != null && Cri.MatchingType == EnumRecipeMatchType.Exact);
 
         public bool Matches(ItemStack s)
         {
             if (s?.Collectible == null) return false;
             if (Fixed != null) return Fixed.Collectible == s.Collectible;
-            // Cheap reject before the attribute / wildcard check.
-            if (IsExact && Cri.ResolvedItemStack.Collectible != s.Collectible) return false;
-            try { return Cri.SatisfiesAsIngredient(s, false); }
+            if (Satisfies(Cri, s)) return true;
+            if (others != null) foreach (CraftingRecipeIngredient o in others) if (Satisfies(o, s)) return true;
+            return false;
+        }
+
+        private static bool Satisfies(CraftingRecipeIngredient cri, ItemStack s)
+        {
+            // Cheap reject before the attribute / wildcard check; this runs for every recipe in "craftable now".
+            if (cri.MatchingType == EnumRecipeMatchType.Exact && cri.ResolvedItemStack != null && cri.ResolvedItemStack.Collectible != s.Collectible) return false;
+            try { return cri.SatisfiesAsIngredient(s, false); }
             catch { return false; }
         }
 
@@ -137,6 +163,8 @@ namespace JeiForVS
 
         private void AddGridRecipes()
         {
+            // Recipes identical except for a tool cell (e.g. one plank recipe per saw) become one entry whose tool cell cycles.
+            var merged = new Dictionary<string, List<RecipeEntry>>();
             foreach (GridRecipe r in capi.World.GridRecipes)
             {
                 if (r == null || !r.Enabled || !r.ShowInCreatedBy) continue;
@@ -147,14 +175,64 @@ namespace JeiForVS
                 var ins = new Ing[r.Width * r.Height];
                 for (int i = 0; i < ins.Length && i < cells.Length; i++)
                 {
-                    if (cells[i] != null) ins[i] = new Ing(cells[i], cells[i].IsTool ? 1 : cells[i].Quantity);
+                    if (cells[i] != null) ins[i] = new Ing(cells[i], Ing.NotConsumed(cells[i]) ? 1 : cells[i].Quantity);
                 }
-                Add(new RecipeEntry
+
+                string key = MergeKey(r, cells, output);
+                if (key != null && merged.TryGetValue(key, out var candidates))
+                {
+                    RecipeEntry same = candidates.Find(x => x.Output.Equals(capi.World, output, GlobalConstants.IgnoredStackAttributes)
+                                                            && SameTags(x.Grid.ResolvedIngredients, cells));
+                    if (same != null)
+                    {
+                        for (int i = 0; i < ins.Length; i++)
+                            if (ins[i]?.IsTool == true) same.Inputs[i].AddAlternative(ins[i].Cri);
+                        continue;
+                    }
+                }
+
+                var entry = new RecipeEntry
                 {
                     Category = "Crafting", Width = r.Width, Inputs = ins, Output = output, Grid = r,
                     Info = r.Shapeless ? "Shapeless" : null
-                });
+                };
+                Add(entry);
+                if (key != null)
+                {
+                    if (!merged.TryGetValue(key, out var list)) merged[key] = list = new List<RecipeEntry>();
+                    list.Add(entry);
+                }
             }
+        }
+
+        /// <summary>Exact tag check behind the key's tag hash, so a hash collision can never merge different ingredients.</summary>
+        private static bool SameTags(CraftingRecipeIngredient[] a, CraftingRecipeIngredient[] b)
+        {
+            for (int i = 0; i < Math.Min(a.Length, b.Length); i++)
+                if (a[i] != null && b[i] != null && !Ing.NotConsumed(a[i]) && !a[i].Tags.Equals(b[i].Tags)) return false;
+            return true;
+        }
+
+        /// <summary>Key equal for recipes that differ only in their tool cells; null when a cell can't be compared safely.</summary>
+        private static string MergeKey(GridRecipe r, CraftingRecipeIngredient[] cells, ItemStack output)
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.Append(r.Width).Append('x').Append(r.Height).Append(r.Shapeless ? 's' : 'f')
+              .Append('>').Append(output.Collectible.Code).Append('*').Append(output.StackSize);
+            bool hasTool = false;
+            for (int i = 0; i < r.Width * r.Height; i++)
+            {
+                CraftingRecipeIngredient c = i < cells.Length ? cells[i] : null;
+                sb.Append('|');
+                if (c == null) continue;
+                if (Ing.NotConsumed(c)) { sb.Append("tool"); hasTool = true; continue; }
+                if (c.Code == null && c.ResolvedItemStack == null && c.Tags.IsEmpty) return null;
+                // Tags matter: hide recipes share "hide-pelt-*" and differ only by a size tag.
+                sb.Append(c.Type).Append(':').Append(c.Code).Append('*').Append(c.Quantity).Append(':')
+                  .Append(c.ResolvedItemStack?.Collectible?.Code).Append(':').Append(c.Attributes?.ToString())
+                  .Append('#').Append(c.Tags.GetHashCode());
+            }
+            return hasTool ? sb.ToString() : null;
         }
 
         private void AddStackPropertyRecipes()
@@ -290,14 +368,29 @@ namespace JeiForVS
             return s;
         }
 
-        public bool HasRecipe(ItemStack stack) => stack?.Collectible != null && byOutput.ContainsKey(stack.Collectible);
+        public bool HasRecipe(ItemStack stack) => RecipesFor(stack).Count > 0;
 
         public List<RecipeEntry> RecipesFor(ItemStack stack)
         {
             if (stack?.Collectible == null || !byOutput.TryGetValue(stack.Collectible, out var list)) return new List<RecipeEntry>();
             // Prefer recipes whose output matches the variant attributes (e.g. a specific meal or colour).
             var exact = list.Where(e => e.Output.Equals(capi.World, stack, GlobalConstants.IgnoredStackAttributes)).ToList();
-            return exact.Count > 0 ? exact : list;
+            if (exact.Count > 0) return exact;
+            // Otherwise only outputs whose attributes don't contradict the stack's: one clutter recipe must not count for every clutter piece.
+            return list.Where(e => Compatible(e.Output, stack)).ToList();
+        }
+
+        /// <summary>False if the output sets an attribute the stack also has, to a different value.</summary>
+        private static bool Compatible(ItemStack output, ItemStack stack)
+        {
+            if (output?.Attributes == null || stack.Attributes == null) return true;
+            foreach (var kv in output.Attributes)
+            {
+                if (GlobalConstants.IgnoredStackAttributes.Contains(kv.Key)) continue;
+                var other = stack.Attributes[kv.Key];
+                if (other != null && other.ToJsonToken() != kv.Value?.ToJsonToken()) return false;
+            }
+            return true;
         }
 
         public List<RecipeEntry> UsesOf(ItemStack stack)

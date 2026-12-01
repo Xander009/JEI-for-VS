@@ -4,10 +4,14 @@ namespace JeiForVS
 {
     public enum ItemFilter { All, HasRecipe, CraftableNow }
 
+    /// <summary>Item list order, like JEI's sort options. Game = the order the game registers items in (JEI's creative-menu order).</summary>
+    public enum SortOrder { Name, Mod, Id, Type, Game }
+
     public class JeiConfig
     {
-        // H / Shift+H open this mod instead of the vanilla handbook.
-        public bool ReplaceHandbook = true;
+        // H / Shift+H open this mod instead of the vanilla handbook. Off: H keeps the handbook, JEI opens with the inventory.
+        // Renamed from ReplaceHandbook so configs saved with its old default (true) fall back to the handbook.
+        public bool HandbookOpensJei = false;
 
         // Open the item list automatically whenever the inventory opens (toggle in game with Ctrl+O).
         public bool ShowWithInventory = true;
@@ -15,6 +19,10 @@ namespace JeiForVS
         // Item list filter: All items, items that have a recipe, or items you can craft right now from what you carry
         // (plus open containers and nearby storage). Cycled with the filter button in the list.
         public ItemFilter Filter = ItemFilter.All;
+
+        // Item list order: Name (A-Z), Mod (mod name, then A-Z), Id (item code), Type (blocks, then items), Game (registration order).
+        // Cycled with the sort button in the list.
+        public SortOrder Sort = SortOrder.Name;
 
         // Upper limit for item list columns; the real count also depends on free screen space.
         public int MaxColumns = 10;
@@ -49,6 +57,8 @@ namespace JeiForVS
             if (StorageRadius > 64) StorageRadius = 64;
             if (HoverPreviewMs < 100) HoverPreviewMs = 100;
             if (HistorySize < 0) HistorySize = 0;
+            if (!System.Enum.IsDefined(Sort)) Sort = SortOrder.Name;
+            if (!System.Enum.IsDefined(Filter)) Filter = ItemFilter.All;
             Bookmarks ??= new();
             History ??= new();
             if (History.Count > HistorySize) History.RemoveRange(HistorySize, History.Count - HistorySize);

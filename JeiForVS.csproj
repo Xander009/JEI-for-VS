@@ -26,16 +26,28 @@
   </ItemGroup>
 
   <Target Name="PackMod" AfterTargets="Build">
+    <PropertyGroup>
+      <!-- Zip named after the modinfo.json version (JeiForVS_1.0.001.zip), so the user sees which build is installed. -->
+      <ModVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/resources/modinfo.json')), '"version"\s*:\s*"([^"]+)"').Groups[1].Value)</ModVersion>
+      <ZipName>$(AssemblyName)_$(ModVersion).zip</ZipName>
+    </PropertyGroup>
+    <Error Condition="'$(ModVersion)' == ''" Text="No version found in resources/modinfo.json" />
+    <ItemGroup>
+      <!-- Older builds would load alongside the new one. -->
+      <OldZips Include="$(ModOutputDir)/$(AssemblyName)*.zip;$(MSBuildProjectDirectory)/$(AssemblyName)*.zip" />
+    </ItemGroup>
+    <Delete Files="@(OldZips)" />
     <MakeDir Directories="$(ModOutputDir)" Condition="!Exists('$(ModOutputDir)')" />
     <Exec
       Condition="$([MSBuild]::IsOSPlatform('Windows'))"
-      Command="powershell -NoProfile -Command &quot;Compress-Archive -Force -Path '$(OutputPath)$(AssemblyName).dll','resources\modinfo.json' -DestinationPath '$(ModOutputDir)\$(AssemblyName).zip'&quot;"
+      Command="powershell -NoProfile -Command &quot;Compress-Archive -Force -Path '$(OutputPath)$(AssemblyName).dll','resources\modinfo.json' -DestinationPath '$(ModOutputDir)\$(ZipName)'&quot;"
     />
     <Exec
       Condition="!$([MSBuild]::IsOSPlatform('Windows'))"
-      Command="cd '$(MSBuildProjectDirectory)' &amp;&amp; zip -j '$(ModOutputDir)/$(AssemblyName).zip' '$(OutputPath)$(AssemblyName).dll' resources/modinfo.json"
+      Command="cd '$(MSBuildProjectDirectory)' &amp;&amp; zip -j '$(ModOutputDir)/$(ZipName)' '$(OutputPath)$(AssemblyName).dll' resources/modinfo.json"
     />
-    <Message Text="=== JEI for VS installed to $(ModOutputDir)/$(AssemblyName).zip ===" Importance="High" />
+    <Copy SourceFiles="$(ModOutputDir)/$(ZipName)" DestinationFolder="$(MSBuildProjectDirectory)" />
+    <Message Text="=== JEI for VS installed to $(ModOutputDir)/$(ZipName) (copy in project folder) ===" Importance="High" />
   </Target>
 
 </Project>

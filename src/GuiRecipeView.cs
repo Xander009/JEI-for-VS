@@ -30,6 +30,12 @@ namespace JeiForVS
         private readonly List<(RecipeEntry entry, int[] slots)> shownEntries = new();
         private long tickId;
         private int cycleStep;
+        private int batch = 1;
+
+        // Other variants of the focused item (colours, woods, ...), shown as a paged row above the recipes.
+        private const int VariantCols = 5;
+        private ItemStack[] variants = Array.Empty<ItemStack>();
+        private int variantPage;
         private EnumMouseButton lastButton;
 
         public GuiRecipeView(ICoreClientAPI capi, JeiSystem jei) : base(capi)
@@ -61,11 +67,34 @@ namespace JeiForVS
         {
             focus = stack;
             uses = showUses;
-            entries = list;
-            cats = list.Select(e => e.Category).Distinct().ToList();
+            variants = jei.Items.VariantsOf(stack, withRecipeOnly: !showUses); // in Uses mode, raw materials without a recipe still matter
+            string key = ItemIndex.KeyOf(stack);
+            int at = Array.FindIndex(variants, v => ItemIndex.KeyOf(v) == key);
+            variantPage = Math.Max(0, at) / VariantCols;
+            entries = showUses ? list : CraftableFirst(list); // shortcut: Uses lists can be thousands long, so only Recipes is sorted; extend if Uses gets fast enough
+            cats = entries.Select(e => e.Category).Distinct().ToList();
             cat = Math.Clamp(newCat, 0, cats.Count - 1);
             page = newPage;
             Compose();
+        }
+
+        /// <summary>
+        /// Recipes you have everything for come first, then those needing only nearby storage, then by fewest missing
+        /// ingredients; otherwise the original order. A new list: UsesOf returns a cached one.
+        /// </summary>
+        private List<RecipeEntry> CraftableFirst(List<RecipeEntry> list)
+        {
+            if (list.Count < 2) return list;
+            Sources src = Sources.Gather(capi, jei.Config.StorageRadius);
+            return list.Select(e =>
+                {
+                    AutoFill.Have[] have = AutoFill.MissingCells(capi, e, src);
+                    int no = have.Count(h => h == AutoFill.Have.No);
+                    int rank = no > 0 ? 2 : have.Any(h => h == AutoFill.Have.NearbyOnly) ? 1 : 0;
+                    return (e, rank, no);
+                })
+                .OrderBy(t => t.rank).ThenBy(t => t.no) // stable: ties keep the original order
+                .Select(t => t.e).ToList();
         }
 
         private void Back()
@@ -113,7 +142,10 @@ namespace JeiForVS
         private void Compose()
         {
             double screenH = capi.Render.FrameHeight / RuntimeEnv.GUIScale;
-            double maxBody = Math.Clamp(screenH - 290, 2 * S + 40, 700);
+            bool hasVariants = variants.Length > 1;
+            // Fixed height: the variants row and the body always get the same space, so the dialog (and the page
+            // buttons) never move or resize while paging or switching items.
+            double maxBody = Math.Clamp(screenH - 290 - (S + 10), 2 * S + 40, 700);
 
             List<RecipeEntry> inCat = entries.Where(e => e.Category == cats[cat]).ToList();
             List<List<RecipeEntry>> pages = Paginate(inCat, maxBody);
@@ -121,7 +153,7 @@ namespace JeiForVS
             List<RecipeEntry> shown = pages[page];
             ItemStack catalyst = jei.Recipes.Catalyst(cats[cat]);
 
-            inv = new DummyInventory(capi, shown.Sum(RecipeLayout.SlotCount) + 1);
+            inv = new DummyInventory(capi, shown.Sum(RecipeLayout.SlotCount) + 1 + VariantCols);
             cycling.Clear();
             shownEntries.Clear();
 
@@ -152,6 +184,17 @@ namespace JeiForVS
             ElementBounds catalystB = ElementStdBounds.SlotGrid(EnumDialogArea.None, Width - S, 35, 1, 1);
             bg.WithChildren(backB, swapB, markB, catPrevB, catNextB, catB, catalystB);
 
+            // How many crafts "+" adds; shared by every recipe on the page and kept while the dialog is open.
+            if (shown.Any(e => e.Grid != null))
+            {
+                ElementBounds batchLabelB = ElementBounds.Fixed(188, 39, 45, 24);
+                ElementBounds batchB = ElementBounds.Fixed(235, 35, 60, 24);
+                bg.WithChildren(batchLabelB, batchB);
+                c.AddStaticText("Crafts", left, batchLabelB)
+                 .AddNumberInput(batchB, OnBatchChanged, CairoFont.TextInput(), "batch")
+                 .AddHoverText("How many crafts the + button adds to the crafting grid.", small, 250, batchLabelB);
+            }
+
             if (history.Count > 0) c.AddSmallButton("Back", () => { Defer(Back); return true; }, backB);
             bool marked = jei.IsBookmarked(focus);
             c.AddSmallButton(uses ? "Recipes" : "Uses", () => { Defer(SwapMode); return true; }, swapB)
@@ -172,6 +215,39 @@ namespace JeiForVS
             slot++;
 
             double y = 105;
+            if (hasVariants)
+            {
+                int variantPages = (variants.Length + VariantCols - 1) / VariantCols;
+                variantPage = ((variantPage % variantPages) + variantPages) % variantPages;
+                string focusKey = ItemIndex.KeyOf(focus);
+                var vSlots = new List<int>();
+                for (int i = 0; i < VariantCols; i++)
+                {
+                    int vi = variantPage * VariantCols + i;
+                    if (vi >= variants.Length) break;
+                    inv[slot].Itemstack = variants[vi];
+                    if (ItemIndex.KeyOf(variants[vi]) == focusKey) inv[slot].HexBackgroundColor = "#5a7a3a";
+                    vSlots.Add(slot++);
+                }
+                slot += VariantCols - vSlots.Count;
+
+                ElementBounds vPrevB = ElementBounds.Fixed(0, y + (S - 24) / 2, 30, 24);
+                ElementBounds vGridB = ElementStdBounds.SlotGrid(EnumDialogArea.None, 35, y, VariantCols, 1);
+                ElementBounds vNextB = ElementBounds.Fixed(40 + VariantCols * S, y + (S - 24) / 2, 30, 24);
+                ElementBounds vPageB = ElementBounds.Fixed(75 + VariantCols * S, y + (S - 16) / 2, 40, 20);
+                bg.WithChildren(vPrevB, vGridB, vNextB, vPageB);
+                c.AddItemSlotGrid(inv, null, VariantCols, vSlots.ToArray(), vGridB, "variants")
+                 .AddHoverText($"{variants.Length} variants of this item, page {variantPage + 1}/{variantPages}. Click one to see its {(uses ? "uses" : "recipes")}.",
+                     small, 260, vGridB.FlatCopy().WithFixedOffset(0, -18).WithFixedSize(VariantCols * S, 16));
+                if (variantPages > 1)
+                {
+                    c.AddSmallButton("<", () => { Defer(() => FlipVariants(-1)); return true; }, vPrevB)
+                     .AddSmallButton(">", () => { Defer(() => FlipVariants(1)); return true; }, vNextB)
+                     .AddStaticText($"{variantPage + 1}/{variantPages}", left, vPageB);
+                }
+            }
+            y = 105 + S + 10;
+            double bodyEnd = y + maxBody;
             int k = 0;
             foreach (RecipeEntry e in shown)
             {
@@ -187,14 +263,15 @@ namespace JeiForVS
                     ElementBounds allB = ElementBounds.Fixed(RecipeLayout.OutX + S + 10, by + 28, 44, 24);
                     bg.WithChildren(oneB, allB);
                     RecipeEntry entry = e;
-                    c.AddSmallButton("+1", () => { bool all = RecipeLayout.ShiftHeld(capi); Defer(() => Fill(entry, all)); return true; }, oneB)
-                     .AddHoverText("Fill the crafting grid for one craft. Shift-click: as many as you can.", small, 250, oneB)
+                    c.AddSmallButton("+", () => { bool all = RecipeLayout.ShiftHeld(capi); Defer(() => Fill(entry, all)); return true; }, oneB)
+                     .AddHoverText("Add the number of crafts set in the Crafts box (top) to the crafting grid. Click again for more. Shift-click: as many as you can.", small, 250, oneB)
                      .AddSmallButton("All", () => { Defer(() => Fill(entry, true)); return true; }, allB)
                      .AddHoverText("Fill the crafting grid with as many crafts as your inventory and open containers allow. Shift-click the output slot to craft them all at once.", small, 300, allB);
                 }
                 k++;
             }
 
+            y = Math.Max(y, bodyEnd); // a single recipe taller than the body still fits
             ElementBounds prevB = ElementBounds.Fixed(0, y + 4, 40, 24);
             ElementBounds pageB = ElementBounds.Fixed(45, y + 8, Width - 90, 24);
             ElementBounds nextB = ElementBounds.Fixed(Width - 40, y + 4, 40, 24);
@@ -205,8 +282,10 @@ namespace JeiForVS
              .EndChildElements();
 
             SingleComposer = c.Compose();
+            SingleComposer.GetNumberInput("batch")?.SetValue(batch);
 
             HookClicks(SingleComposer.GetSlotGrid("catalyst"));
+            HookVariantClicks(SingleComposer.GetSlotGrid("variants"));
             for (int i = 0; i < k; i++)
             {
                 HookClicks(SingleComposer.GetSlotGrid("in" + i));
@@ -227,6 +306,25 @@ namespace JeiForVS
                 Defer(() => jei.Show(stack, showUses));
                 return false;
             };
+        }
+
+        /// <summary>A variant click switches to that variant in the current mode (recipes or uses), whichever button was used.</summary>
+        private void HookVariantClicks(GuiElementItemSlotGrid grid)
+        {
+            if (grid == null) return;
+            grid.CanClickSlot = index =>
+            {
+                if (index < 0 || index >= grid.renderedSlots.Count) return false;
+                ItemStack stack = grid.renderedSlots.GetValueAtIndex(index)?.Itemstack;
+                if (stack != null && ItemIndex.KeyOf(stack) != ItemIndex.KeyOf(focus)) Defer(() => jei.Show(stack, uses));
+                return false;
+            };
+        }
+
+        private void FlipVariants(int dir)
+        {
+            variantPage += dir;
+            Compose();
         }
 
         // Rebuilding the composer from inside one of its own event handlers is unsafe; run it after the event.
@@ -261,9 +359,15 @@ namespace JeiForVS
         private void Fill(RecipeEntry e, bool max)
         {
             jei.EnsureInventoryOpen();
-            string error = AutoFill.Fill(capi, e, max);
+            string error = AutoFill.Fill(capi, e, batch, max);
             if (error != null) capi.TriggerIngameError(this, "jeiforvs-fill", error);
             UpdateMissing();
+        }
+
+        private void OnBatchChanged(string text)
+        {
+            // Empty or invalid while typing counts as 1; capped at 64 like a full fill.
+            batch = int.TryParse(text, out int n) ? Math.Clamp(n, 1, 64) : 1;
         }
 
         private void UpdateMissing()

@@ -4,7 +4,7 @@
   "name": "JEI for VS",
   "description": "JEI-style item list and recipe viewer that replaces the handbook. Opens next to the inventory: search (any word order, \"phrases\", @mod, #code, $tooltip, -exclude, a | b), mod filter, craftable-now filter that counts nearby storage, bookmarks, recent items, recipe hover previews, recipes (R / left click) and uses (U / right click), one-click crafting grid fill from inventory and open containers, and cheat mode for players with the give privilege.",
   "authors": ["Alex"],
-  "version": "2.0.0",
+  "version": "1.0.005",
   "dependencies": {
     "game": "1.22.7"
   },

@@ -25,6 +25,15 @@ namespace JeiForVS
             "Showing items with a recipe. Click: only what you can craft now from your inventory, open containers and nearby storage.",
             "Showing what you can craft now (inventory, open containers, nearby storage). Click: all items."
         };
+        private static readonly string[] SortLabels = { "A-Z", "Mod", "ID", "Type", "Game" };
+        private static readonly string[] SortHelp =
+        {
+            "Sorted by name. Click: by mod.",
+            "Sorted by mod, then name. Click: by item ID.",
+            "Sorted by item ID (mod:code). Click: blocks first, then items.",
+            "Blocks first, then items, each by name. Click: game order.",
+            "In the order the game registers items. Click: by name."
+        };
         private static readonly string[] ModeLabels = { "Items", "Marks", "Recent" };
 
         private readonly JeiSystem jei;
@@ -32,6 +41,7 @@ namespace JeiForVS
         private List<int> hits = new();
         private string query = "";
         private string modFilter = "";
+        private string modSearch = "";
         private ListMode mode = ListMode.Items;
         private HashSet<CollectibleObject> craftableNow;
         private int page;
@@ -95,8 +105,11 @@ namespace JeiForVS
             double tabW = (w - 10) / 3;
             var tabB = new ElementBounds[3];
             for (int i = 0; i < 3; i++) tabB[i] = ElementBounds.Fixed(i * (tabW + 5), 68, tabW, 24);
-            ElementBounds filterB = ElementBounds.Fixed(0, 98, 85, 24);
-            ElementBounds modB = ElementBounds.Fixed(90, 98, w - 90, 24);
+            ElementBounds filterB = ElementBounds.Fixed(0, 98, 75, 24);
+            ElementBounds sortB = ElementBounds.Fixed(80, 98, 50, 24);
+            double modSearchW = Math.Min(100, (w - 135) / 2);
+            ElementBounds modSearchB = ElementBounds.Fixed(135, 98, modSearchW - 5, 24);
+            ElementBounds modB = ElementBounds.Fixed(135 + modSearchW, 98, w - 135 - modSearchW, 24);
             double cheatW = composedCheat ? 60 : 0;
             ElementBounds prevB = ElementBounds.Fixed(0, 0, 35, 24).FixedUnder(gridB, 8);
             ElementBounds pageB = ElementBounds.Fixed(40, 0, w - 80 - cheatW, 24).FixedUnder(gridB, 12);
@@ -105,16 +118,14 @@ namespace JeiForVS
 
             ElementBounds bg = ElementBounds.Fill.WithFixedPadding(GuiStyle.ElementToDialogPadding);
             bg.BothSizing = ElementSizing.FitToChildren;
-            bg.WithChildren(searchB, tabB[0], tabB[1], tabB[2], filterB, modB, gridB, prevB, pageB, nextB);
+            bg.WithChildren(searchB, tabB[0], tabB[1], tabB[2], filterB, sortB, modSearchB, modB, gridB, prevB, pageB, nextB);
             if (composedCheat) bg.WithChildren(cheatB);
 
             ElementBounds dialog = ElementStdBounds.AutosizedMainDialog
                 .WithAlignment(composedLeft ? EnumDialogArea.LeftMiddle : EnumDialogArea.RightMiddle)
                 .WithFixedAlignmentOffset(composedLeft ? 10 : -10, 0);
 
-            var mods = jei.Items.ModList;
-            string[] modValues = new[] { "" }.Concat(mods.Select(m => m.domain)).ToArray();
-            string[] modNames = new[] { "All mods" }.Concat(mods.Select(m => m.name)).ToArray();
+            var (modValues, modNames) = ModChoices();
             int modIndex = Math.Max(0, Array.IndexOf(modValues, modFilter));
 
             CairoFont btn = CairoFont.ButtonText().WithFontSize(14);
@@ -137,6 +148,10 @@ namespace JeiForVS
              .AddHoverText("Items you looked up recently, newest first", small, 250, tabB[2])
              .AddSmallButton(FilterLabels[(int)jei.Config.Filter], () => { capi.Event.EnqueueMainThreadTask(CycleFilter, "jeiforvs-filter"); return true; }, filterB, EnumButtonStyle.Normal, "filter")
              .AddHoverText(FilterHelp[(int)jei.Config.Filter], small, 280, filterB)
+             .AddSmallButton(SortLabels[(int)jei.Config.Sort], () => { capi.Event.EnqueueMainThreadTask(CycleSort, "jeiforvs-sort"); return true; }, sortB, EnumButtonStyle.Normal, "sort")
+             .AddHoverText(SortHelp[(int)jei.Config.Sort], small, 280, sortB)
+             .AddTextInput(modSearchB, OnModSearch, CairoFont.TextInput(), "modsearch")
+             .AddHoverText("Type to narrow the mod list on the right", small, 220, modSearchB)
              .AddDropDown(modValues, modNames, modIndex, OnModSelected, modB, "mod")
              .AddItemSlotGrid(inv, null, cols, gridB, "grid")
              .AddSmallButton("<", () => { FlipPage(-1); return true; }, prevB)
@@ -155,7 +170,31 @@ namespace JeiForVS
             GuiElementTextInput input = SingleComposer.GetTextInput("search");
             input.SetPlaceHolderText("Search");
             input.SetValue(query);
+            GuiElementTextInput modInput = SingleComposer.GetTextInput("modsearch");
+            modInput.SetPlaceHolderText("Find mod");
+            modInput.SetValue(modSearch);
             Refresh(keepPage: true);
+        }
+
+        /// <summary>"All mods" plus every mod whose name or id contains the mod search text. The current choice always stays listed.</summary>
+        private (string[] values, string[] names) ModChoices()
+        {
+            string q = modSearch.Trim();
+            var mods = jei.Items.ModList.Where(m => m.domain == modFilter || q.Length == 0
+                || m.name.Contains(q, StringComparison.OrdinalIgnoreCase) || m.domain.Contains(q, StringComparison.OrdinalIgnoreCase));
+            return (new[] { "" }.Concat(mods.Select(m => m.domain)).ToArray(),
+                    new[] { "All mods" }.Concat(mods.Select(m => m.name)).ToArray());
+        }
+
+        private void OnModSearch(string text)
+        {
+            if ((text ?? "") == modSearch) return;
+            modSearch = text ?? "";
+            GuiElementDropDown dd = SingleComposer?.GetDropDown("mod");
+            if (dd == null) return;
+            var (values, names) = ModChoices();
+            dd.SetList(values, names);
+            dd.SetSelectedIndex(Math.Max(0, Array.IndexOf(values, modFilter)));
         }
 
         private void UpdateTabs()
@@ -202,6 +241,14 @@ namespace JeiForVS
             Compose(); // button label and hover text change
         }
 
+        private void CycleSort()
+        {
+            jei.Config.Sort = (SortOrder)(((int)jei.Config.Sort + 1) % SortLabels.Length);
+            jei.SaveConfig();
+            page = 0;
+            Compose(); // button label and hover text change
+        }
+
         private void OnCheatToggled(bool on)
         {
             jei.Config.CheatMode = on;
@@ -235,7 +282,9 @@ namespace JeiForVS
                         string domain = modFilter;
                         pre = i => jei.Items.Domains[i] == domain && (inner == null || inner(i));
                     }
-                    hits = jei.Items.Filter(query, pre);
+                    List<int> found = jei.Items.Filter(query, pre);
+                    jei.Items.Sort(found, jei.Config.Sort); // before collapsing, so each group shows its first item in this order
+                    hits = jei.Items.CollapseVariants(found);
                     break;
             }
             ShowPage();
@@ -289,7 +338,9 @@ namespace JeiForVS
 
         public override void OnMouseWheel(MouseWheelEventArgs args)
         {
-            if (SingleComposer != null && SingleComposer.Bounds.PointInside(capi.Input.MouseX, capi.Input.MouseY))
+            // An open mod dropdown scrolls its own list; otherwise the wheel flips pages.
+            bool dropDownOpen = SingleComposer?.GetDropDown("mod")?.listMenu?.IsOpened == true;
+            if (!dropDownOpen && SingleComposer != null && SingleComposer.Bounds.PointInside(capi.Input.MouseX, capi.Input.MouseY))
             {
                 FlipPage(args.delta > 0 ? -1 : 1);
                 args.SetHandled(true);

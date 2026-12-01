@@ -41,49 +41,55 @@ namespace JeiForVS
         }
 
         /// <summary>
-        /// Picks one item type per distinct ingredient (cells sharing an ingredient must hold the same variant)
-        /// and returns how many crafts that allows, capped at maxCrafts. 0 means something is missing.
+        /// Picks an item type for every cell (the matching type you hold most of, so cells with the same
+        /// ingredient get the same variant), then sums the per-craft demand of all cells sharing a type.
+        /// Returns how many crafts that stock allows, capped at maxCrafts and the stack size. 0 means something is missing.
         /// </summary>
         private static int Plan(RecipeEntry e, List<ItemType> types, int maxCrafts,
-            out Dictionary<CraftingRecipeIngredient, ItemType> chosen, bool[] missing)
+            out ItemType[] cellType, bool[] missing)
         {
-            chosen = new Dictionary<CraftingRecipeIngredient, ItemType>();
-            var cellsPerIng = new Dictionary<CraftingRecipeIngredient, int>();
-            foreach (Ing ing in e.Inputs)
-                if (ing?.Cri != null) cellsPerIng[ing.Cri] = cellsPerIng.TryGetValue(ing.Cri, out int n) ? n + 1 : 1;
-
-            // shortcut: two different ingredients accepting the same item each count its full total; the move step then reports the shortfall
+            cellType = new ItemType[e.Inputs.Length];
+            var demand = new Dictionary<ItemType, int>();  // items consumed per craft
+            var tools = new Dictionary<ItemType, int>();   // tool cells (not consumed, one item each)
             int crafts = maxCrafts;
-            foreach (var kv in cellsPerIng)
+
+            for (int cell = 0; cell < e.Inputs.Length; cell++)
             {
-                CraftingRecipeIngredient cri = kv.Key;
-                int perCraft = cri.IsTool ? 1 : Math.Max(1, cri.Quantity);
-                int best = 0;
-                ItemType bestType = null;
+                Ing ing = e.Inputs[cell];
+                if (ing?.Cri == null) continue;
+                ItemType best = null;
                 foreach (ItemType t in types)
+                    if ((best == null || t.Total > best.Total) && ing.Matches(t.Sample)) best = t;
+                if (best == null) { crafts = 0; continue; }
+                cellType[cell] = best;
+
+                if (ing.IsTool)
                 {
-                    if (!Matches(cri, t.Sample)) continue;
-                    int stackCap = cri.IsTool ? maxCrafts : t.Sample.Collectible.MaxStackSize / perCraft;
-                    int byAmount = cri.IsTool ? (t.Total >= kv.Value ? maxCrafts : 0) : t.Total / (perCraft * kv.Value);
-                    int possible = Math.Min(stackCap, byAmount);
-                    if (possible > best) { best = possible; bestType = t; }
+                    tools[best] = tools.GetValueOrDefault(best) + 1;
+                    continue;
                 }
-                if (bestType != null) chosen[cri] = bestType;
-                crafts = Math.Min(crafts, best);
-                if (best == 0)
+                int perCraft = ing.Qty;
+                demand[best] = demand.GetValueOrDefault(best) + perCraft;
+                crafts = Math.Min(crafts, best.Sample.Collectible.MaxStackSize / perCraft);
+            }
+
+            foreach (var (t, perCraft) in demand)
+                crafts = Math.Min(crafts, (t.Total - tools.GetValueOrDefault(t)) / perCraft);
+            foreach (var (t, count) in tools)
+                if (t.Total < count) crafts = 0;
+            crafts = Math.Max(0, crafts);
+
+            if (crafts == 0 && missing != null)
+            {
+                for (int cell = 0; cell < e.Inputs.Length; cell++)
                 {
-                    if (missing == null) return 0; // caller only wants yes/no
-                    for (int i = 0; i < e.Inputs.Length; i++) if (e.Inputs[i]?.Cri == cri) missing[i] = true;
+                    if (e.Inputs[cell]?.Cri == null) continue;
+                    ItemType t = cellType[cell];
+                    missing[cell] = t == null
+                        || t.Total < demand.GetValueOrDefault(t) + tools.GetValueOrDefault(t);
                 }
             }
             return crafts;
-        }
-
-        private static bool Matches(CraftingRecipeIngredient cri, ItemStack s)
-        {
-            // Cheap reject before the attribute / wildcard check; this runs for every recipe in "craftable now".
-            if (cri.MatchingType == EnumRecipeMatchType.Exact && cri.ResolvedItemStack != null && cri.ResolvedItemStack.Collectible != s.Collectible) return false;
-            try { return cri.SatisfiesAsIngredient(s, false); } catch { return false; }
         }
 
         /// <summary>Availability of each input cell: in reach (inventory, grid, open containers), only in nearby storage, or not at all.</summary>
@@ -132,8 +138,11 @@ namespace JeiForVS
             return set;
         }
 
-        /// <summary>Returns null on success, otherwise a message for the player.</summary>
-        public static string Fill(ICoreClientAPI capi, RecipeEntry e, bool max)
+        /// <summary>
+        /// Adds count crafts to the grid (topping it up if it already holds this recipe), or as many as
+        /// possible when max is set. Returns null on success, otherwise a message for the player.
+        /// </summary>
+        public static string Fill(ICoreClientAPI capi, RecipeEntry e, int count, bool max)
         {
             IClientPlayer player = capi.World.Player;
             if (e.Grid == null) return "Only crafting grid recipes can be filled.";
@@ -144,6 +153,14 @@ namespace JeiForVS
             Sources src = Sources.Gather(capi, 0, fresh: true);
             if (src.Grid.Count < GridSize * GridSize) return "Crafting grid not found.";
             List<ItemSlot> storage = src.Movable.ToList();
+
+            count = Math.Max(1, count);
+            // Grid already laid out for this recipe: top every cell up by count more crafts.
+            if (!max)
+            {
+                string added = TryAddCrafts(capi, e, src.Grid, storage, count, out bool handled);
+                if (handled) { Sources.Invalidate(); return added; }
+            }
 
             // Check before touching anything, counting what is already in the grid as available.
             if (Plan(e, GroupByType(capi, storage.Concat(src.Grid)), 1, out _, null) == 0) return "Missing ingredients.";
@@ -157,16 +174,17 @@ namespace JeiForVS
             }
 
             // 2. Plan against storage only and move.
-            int crafts = Plan(e, GroupByType(capi, storage), max ? 64 : 1, out var chosen, null);
+            int crafts = Plan(e, GroupByType(capi, storage), max ? 64 : count, out ItemType[] cellType, null);
             if (crafts == 0) return "Missing ingredients.";
 
             int w = e.Grid.Width;
             for (int cell = 0; cell < e.Inputs.Length; cell++)
             {
                 Ing ing = e.Inputs[cell];
-                if (ing?.Cri == null || !chosen.TryGetValue(ing.Cri, out ItemType type)) continue;
+                ItemType type = cellType[cell];
+                if (ing?.Cri == null || type == null) continue;
                 ItemSlot target = src.Grid[(cell / w) * GridSize + cell % w];
-                int need = ing.Cri.IsTool ? 1 : Math.Max(1, ing.Cri.Quantity) * crafts;
+                int need = ing.IsTool ? 1 : ing.Qty * crafts;
                 foreach (ItemSlot from in type.Slots)
                 {
                     if (need <= 0) break;
@@ -176,7 +194,93 @@ namespace JeiForVS
                 if (need > 0) return "Some ingredients could not be moved.";
             }
             Sources.Invalidate();
-            return null;
+            return !max && crafts < count ? $"Only had enough for {crafts} of {count} crafts." : null;
+        }
+
+        /// <summary>
+        /// If the grid holds exactly this recipe's layout with at least one craft, adds up to count more crafts' worth
+        /// to every consumed cell (fewer if stock or stack size runs out). handled=false means the layout doesn't match
+        /// and the caller should clear and refill.
+        /// </summary>
+        private static string TryAddCrafts(ICoreClientAPI capi, RecipeEntry e, IList<ItemSlot> grid, List<ItemSlot> storage, int count, out bool handled)
+        {
+            handled = false;
+            int w = e.Grid.Width;
+            var used = new bool[GridSize * GridSize];
+            var cellSlots = new ItemSlot[e.Inputs.Length];
+            int current = int.MaxValue;
+
+            for (int cell = 0; cell < e.Inputs.Length; cell++)
+            {
+                int idx = (cell / w) * GridSize + cell % w;
+                used[idx] = true;
+                ItemSlot gs = grid[idx];
+                Ing ing = e.Inputs[cell];
+                if (ing?.Cri == null)
+                {
+                    if (!gs.Empty) return null;
+                    continue;
+                }
+                if (gs.Empty || !ing.Matches(gs.Itemstack)) return null;
+                cellSlots[cell] = gs;
+                if (!ing.IsTool) current = Math.Min(current, gs.StackSize / ing.Qty);
+            }
+            for (int i = 0; i < used.Length; i++) if (!used[i] && !grid[i].Empty) return null;
+            if (current == int.MaxValue || current == 0) return null;
+
+            handled = true;
+            // Try the full count first, then fewer, until stack sizes and stock allow it.
+            List<(ItemSlot slot, int need)> needs = null;
+            int added = count;
+            for (; added > 0; added--)
+            {
+                needs = Needs(capi, e, cellSlots, storage, current + added);
+                if (needs != null) break;
+            }
+            if (added == 0) return "Not enough ingredients or grid space for another craft.";
+
+            foreach (var (slot, need0) in needs)
+            {
+                int need = need0;
+                ItemStack sample = slot.Itemstack.Clone();
+                foreach (ItemSlot src in storage)
+                {
+                    if (need <= 0) break;
+                    if (src.Empty || !src.Itemstack.Equals(capi.World, sample, GlobalConstants.IgnoredStackAttributes)) continue;
+                    need -= Move(capi, src, slot, Math.Min(need, src.StackSize));
+                }
+                if (need > 0) return "Some ingredients could not be moved.";
+            }
+            return added < count ? $"Only had enough for {added} of {count} more crafts." : null;
+        }
+
+        /// <summary>What each consumed cell needs to reach target crafts, or null if a stack would overflow or stock is short.</summary>
+        private static List<(ItemSlot slot, int need)> Needs(ICoreClientAPI capi, RecipeEntry e, ItemSlot[] cellSlots, List<ItemSlot> storage, int target)
+        {
+            var needs = new List<(ItemSlot slot, int need)>();
+            var perType = new List<(ItemStack sample, int need)>();
+            for (int cell = 0; cell < e.Inputs.Length; cell++)
+            {
+                Ing ing = e.Inputs[cell];
+                if (ing?.Cri == null || ing.IsTool) continue;
+                ItemSlot gs = cellSlots[cell];
+                int want = target * ing.Qty;
+                if (want > gs.Itemstack.Collectible.MaxStackSize) return null;
+                int need = want - gs.StackSize;
+                if (need <= 0) continue;
+                needs.Add((gs, need));
+                int t = perType.FindIndex(p => p.sample.Equals(capi.World, gs.Itemstack, GlobalConstants.IgnoredStackAttributes));
+                if (t < 0) perType.Add((gs.Itemstack, need));
+                else perType[t] = (perType[t].sample, perType[t].need + need);
+            }
+            foreach (var (sample, need) in perType)
+            {
+                int have = 0;
+                foreach (ItemSlot s in storage)
+                    if (!s.Empty && s.Itemstack.Equals(capi.World, sample, GlobalConstants.IgnoredStackAttributes)) have += s.StackSize;
+                if (have < need) return null;
+            }
+            return needs;
         }
 
         private static void MoveToStorage(ICoreClientAPI capi, ItemSlot src, List<ItemSlot> storage)

@@ -51,6 +51,16 @@ namespace JeiForVS
             api.Input.SetHotKeyHandler("jeiforvs-toggle", _ => ToggleWithInventory());
 
             api.Event.LevelFinalize += OnLevelFinalize;
+
+            // Debug: lists every stack with its variant group, to find items the grouping misses.
+            api.ChatCommands.Create("jeidump").WithDescription("JEI: write all items and their variant groups to jeidump.txt")
+                .HandleWith(_ =>
+                {
+                    if (Items == null) return TextCommandResult.Error("Not indexed yet.");
+                    string path = System.IO.Path.Combine(Vintagestory.API.Config.GamePaths.DataPath, "jeidump.txt");
+                    Items.Dump(path);
+                    return TextCommandResult.Success("Written to " + path);
+                });
         }
 
         private JeiConfig LoadConfig()
@@ -75,7 +85,7 @@ namespace JeiForVS
             Items = new ItemIndex(capi);
             long itemsMs = sw.ElapsedMilliseconds;
             Recipes = new RecipeIndex(capi, Items);
-            Items.SetHasRecipe(Recipes.HasRecipe);
+            Items.AttachRecipes(Recipes.HasRecipe);
             Mod.Logger.Notification("Indexed {0} stacks in {1} ms and {2} recipes in {3} ms",
                 Items.Stacks.Length, itemsMs, Recipes.Count, sw.ElapsedMilliseconds - itemsMs);
 
@@ -83,7 +93,7 @@ namespace JeiForVS
             view = new GuiRecipeView(capi, this);
             preview = new GuiRecipePreview(capi, this);
 
-            if (Config.ReplaceHandbook)
+            if (Config.HandbookOpensJei)
             {
                 if (capi.Input.HotKeys.ContainsKey("handbook")) capi.Input.SetHotKeyHandler("handbook", OnHandbookKey);
                 if (capi.Input.HotKeys.ContainsKey("selectionhandbook")) capi.Input.SetHotKeyHandler("selectionhandbook", OnHandbookKey);
