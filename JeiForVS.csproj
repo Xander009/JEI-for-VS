@@ -33,8 +33,9 @@
     </PropertyGroup>
     <Error Condition="'$(ModVersion)' == ''" Text="No version found in resources/modinfo.json" />
     <ItemGroup>
-      <!-- Older builds would load alongside the new one. -->
-      <OldZips Include="$(ModOutputDir)/$(AssemblyName)*.zip;$(MSBuildProjectDirectory)/$(AssemblyName)*.zip" />
+      <!-- Older builds would load alongside the new one (JEI and Ponder share the modid, so both go from Mods).
+           The project folder keeps the newest zip of each: only older JEI zips are removed there. -->
+      <OldZips Include="$(ModOutputDir)/$(AssemblyName)*.zip;$(MSBuildProjectDirectory)/$(AssemblyName)_*.zip" />
     </ItemGroup>
     <Delete Files="@(OldZips)" />
     <MakeDir Directories="$(ModOutputDir)" Condition="!Exists('$(ModOutputDir)')" />
