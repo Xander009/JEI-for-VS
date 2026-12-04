@@ -48,6 +48,12 @@ namespace JeiForVS
         public List<string> History = new();
         public int HistorySize = 50;
 
+        // Items hidden from the Items tab (Ctrl+Shift+click an item to hide or unhide it; .jeiunhide shows all again).
+        public List<string> Hidden = new();
+
+        // While searching, tint matching items in your inventory and open containers.
+        public bool HighlightMatches = true;
+
         public void Sanitize()
         {
             if (MaxColumns < 3) MaxColumns = 3;
@@ -61,6 +67,7 @@ namespace JeiForVS
             if (!System.Enum.IsDefined(Filter)) Filter = ItemFilter.All;
             Bookmarks ??= new();
             History ??= new();
+            Hidden ??= new();
             if (History.Count > HistorySize) History.RemoveRange(HistorySize, History.Count - HistorySize);
         }
     }

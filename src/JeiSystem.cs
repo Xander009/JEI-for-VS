@@ -16,6 +16,8 @@ namespace JeiForVS
         private GuiItemList list;
         private GuiRecipeView view;
         private GuiRecipePreview preview;
+        private GuiShoppingList shopping;
+        private GuiSettings settings;
         private GuiDialog inventoryDialog;
         private long hookListenerId, hoverListenerId;
         private bool standalone; // list opened by hotkey rather than alongside the inventory
@@ -28,6 +30,47 @@ namespace JeiForVS
         private long craftableAt;
 
         public JeiConfig Config { get; private set; }
+
+        private IClientNetworkChannel pullChannel;
+
+        /// <summary>Radius the server pulls ingredients from; 0 when the server doesn't run JEI.</summary>
+        public int PullRadius { get; private set; }
+
+        public void SendPull(PullRequest req)
+        {
+            if (pullChannel?.Connected == true && PullRadius > 0) pullChannel.SendPacket(req);
+        }
+
+        // ---- Public API for other mods -------------------------------------------------------------
+        // Get it with capi.ModLoader.GetModSystem<JeiForVS.JeiSystem>() (or by reflection, to keep JEI optional).
+        // Recipes can be added once Indexed has fired (it fires behind the loading screen, at LevelFinalize).
+
+        /// <summary>Fires once the item and recipe indexes exist; add your recipes from here.</summary>
+        public event System.Action<JeiSystem> Indexed;
+
+        /// <summary>Shows a recipe in JEI. Inputs may contain nulls for empty cells; width = inputs per row.</summary>
+        public void AddRecipe(string category, ItemStack[] inputs, ItemStack output, string info = null, int width = 0)
+        {
+            if (Recipes == null || inputs == null || output == null) return;
+            var ins = new Ing[inputs.Length];
+            for (int i = 0; i < inputs.Length; i++) if (inputs[i] != null) ins[i] = new Ing(inputs[i], inputs[i].StackSize);
+            Recipes.AddExternal(new RecipeEntry { Category = category, Width = width > 0 ? width : System.Math.Min(4, System.Math.Max(1, ins.Length)), Inputs = ins, Output = output, Info = info });
+        }
+
+        /// <summary>Adds an "Info" page (description text) for an item, like JEI's Information tab.</summary>
+        public void AddInfo(ItemStack stack, string text) => AddRecipe("Info", new[] { stack }, stack, text);
+
+        /// <summary>Sets the workstation slot shown next to a category; clicking it lists everything made there.</summary>
+        public void SetCatalyst(string category, ItemStack station) => Recipes?.SetCatalyst(category, station);
+
+        /// <summary>Hides an item from the Items tab for this player (e.g. technical blocks of your mod).</summary>
+        public void Hide(ItemStack stack)
+        {
+            string key = ItemIndex.KeyOf(stack);
+            if (key == null || Config.Hidden.Contains(key)) return;
+            Config.Hidden.Add(key);
+            SaveConfig();
+        }
         public ItemIndex Items { get; private set; }
         public RecipeIndex Recipes { get; private set; }
 
@@ -41,25 +84,49 @@ namespace JeiForVS
             capi = api;
             Config = LoadConfig();
 
-            api.Input.RegisterHotKey("jeiforvs-recipes", "JEI: Show recipes of hovered item", GlKeys.R, HotkeyType.GUIOrOtherControls);
+            api.Input.RegisterHotKey("jeiforvs-recipes", L.T("JEI: Show recipes of hovered item"), GlKeys.R, HotkeyType.GUIOrOtherControls);
             api.Input.SetHotKeyHandler("jeiforvs-recipes", _ => ShowHovered(false));
-            api.Input.RegisterHotKey("jeiforvs-uses", "JEI: Show uses of hovered item", GlKeys.U, HotkeyType.GUIOrOtherControls);
+            api.Input.RegisterHotKey("jeiforvs-uses", L.T("JEI: Show uses of hovered item"), GlKeys.U, HotkeyType.GUIOrOtherControls);
             api.Input.SetHotKeyHandler("jeiforvs-uses", _ => ShowHovered(true));
-            api.Input.RegisterHotKey("jeiforvs-bookmark", "JEI: Bookmark hovered item", GlKeys.A, HotkeyType.GUIOrOtherControls);
+            api.Input.RegisterHotKey("jeiforvs-bookmark", L.T("JEI: Bookmark hovered item"), GlKeys.A, HotkeyType.GUIOrOtherControls);
             api.Input.SetHotKeyHandler("jeiforvs-bookmark", _ => BookmarkHovered());
-            api.Input.RegisterHotKey("jeiforvs-toggle", "JEI: Toggle item list next to inventory", GlKeys.O, HotkeyType.GUIOrOtherControls, false, true, false);
+            api.Input.RegisterHotKey("jeiforvs-toggle", L.T("JEI: Toggle item list next to inventory"), GlKeys.O, HotkeyType.GUIOrOtherControls, false, true, false);
             api.Input.SetHotKeyHandler("jeiforvs-toggle", _ => ToggleWithInventory());
+            api.Input.RegisterHotKey("jeiforvs-search", L.T("JEI: Focus the item list search"), GlKeys.F, HotkeyType.GUIOrOtherControls, false, true, false);
+            api.Input.SetHotKeyHandler("jeiforvs-search", _ => { if (list?.IsOpened() != true) return false; list.FocusSearch(); return true; });
 
             api.Event.LevelFinalize += OnLevelFinalize;
 
+            // Optional server half (JeiServerSystem): when present it tells us its pull radius on join.
+            pullChannel = api.Network.RegisterChannel(JeiServerSystem.Channel)
+                .RegisterMessageType<PullInfo>()
+                .RegisterMessageType<PullRequest>()
+                .SetMessageHandler<PullInfo>(info => PullRadius = System.Math.Max(0, info.Radius));
+
+            string spaceError = DialogSpace.SelfCheck();
+            if (spaceError != null) Mod.Logger.Warning("Dialog placement self-check failed ({0}); dialogs may still cover the item list.", spaceError);
+            string alloyError = RecipeIndex.AlloySelfCheck();
+            if (alloyError != null) Mod.Logger.Warning("Alloy calculator self-check failed ({0}); nugget counts may be wrong.", alloyError);
+
             // Debug: lists every stack with its variant group, to find items the grouping misses.
-            api.ChatCommands.Create("jeidump").WithDescription("JEI: write all items and their variant groups to jeidump.txt")
+            api.ChatCommands.Create("jeidump").WithDescription(L.T("JEI: write all items and their variant groups to jeidump.txt"))
                 .HandleWith(_ =>
                 {
-                    if (Items == null) return TextCommandResult.Error("Not indexed yet.");
+                    if (Items == null) return TextCommandResult.Error(L.T("Not indexed yet."));
                     string path = System.IO.Path.Combine(Vintagestory.API.Config.GamePaths.DataPath, "jeidump.txt");
                     Items.Dump(path);
-                    return TextCommandResult.Success("Written to " + path);
+                    return TextCommandResult.Success(L.T("Written to ") + path);
+                });
+            api.ChatCommands.Create("jeiconfig").WithDescription(L.T("JEI: open the settings window"))
+                .HandleWith(_ => { OpenSettings(); return TextCommandResult.Success(); });
+            api.ChatCommands.Create("jeiunhide").WithDescription(L.T("JEI: show all hidden items again"))
+                .HandleWith(_ =>
+                {
+                    int n = Config.Hidden.Count;
+                    Config.Hidden.Clear();
+                    SaveConfig();
+                    list?.OnListsChanged(force: true);
+                    return TextCommandResult.Success(L.F("{0} hidden item(s) shown again.", n));
                 });
         }
 
@@ -86,12 +153,17 @@ namespace JeiForVS
             long itemsMs = sw.ElapsedMilliseconds;
             Recipes = new RecipeIndex(capi, Items);
             Items.AttachRecipes(Recipes.HasRecipe);
-            Mod.Logger.Notification("Indexed {0} stacks in {1} ms and {2} recipes in {3} ms",
-                Items.Stacks.Length, itemsMs, Recipes.Count, sw.ElapsedMilliseconds - itemsMs);
+            Mod.Logger.Notification("Indexed {0} stacks in {1} ms ({2}) and {3} recipes in {4} ms",
+                Items.Stacks.Length, itemsMs, Items.Timing, Recipes.Count, sw.ElapsedMilliseconds - itemsMs);
+
+            try { Indexed?.Invoke(this); }
+            catch (System.Exception ex) { Mod.Logger.Warning("A mod's JEI Indexed handler failed: {0}", ex); }
 
             list = new GuiItemList(capi, this);
             view = new GuiRecipeView(capi, this);
             preview = new GuiRecipePreview(capi, this);
+            shopping = new GuiShoppingList(capi, this);
+            settings = new GuiSettings(capi, this);
 
             if (Config.HandbookOpensJei)
             {
@@ -146,7 +218,7 @@ namespace JeiForVS
             SaveConfig();
             if (!Config.ShowWithInventory) { list.TryClose(); preview.Hide(); }
             else if (inventoryDialog?.IsOpened() == true) OnInventoryOpened();
-            capi.ShowChatMessage("[JEI] Item list next to inventory: " + (Config.ShowWithInventory ? "on" : "off"));
+            capi.ShowChatMessage(L.T("[JEI] Item list next to inventory: ") + (Config.ShowWithInventory ? "on" : "off"));
             return true;
         }
 
@@ -196,13 +268,14 @@ namespace JeiForVS
 
         private void NoRecipes(ItemStack stack, bool uses = false)
         {
-            capi.TriggerIngameError(this, "jeiforvs-none", (uses ? "No uses found for " : "No recipes found for ") + ItemIndex.SafeName(stack));
+            capi.TriggerIngameError(this, "jeiforvs-none", uses ? L.F("No uses found for {0}", ItemIndex.SafeName(stack)) : L.F("No recipes found for {0}", ItemIndex.SafeName(stack)));
         }
 
         // ---- Hover preview -------------------------------------------------------------------------
 
         private void OnHoverTick(float dt)
         {
+            Sources.RememberOpened(capi);
             if (!Config.HoverPreview || list == null || !list.IsOpened()) { preview?.Hide(); return; }
 
             ItemSlot slot = capi.World.Player?.InventoryManager.CurrentHoveredSlot;
@@ -229,6 +302,60 @@ namespace JeiForVS
                 preview.Show(stack, list.OuterWidth, capi.Input.MouseY);
         }
 
+        public void OpenSettings() => settings?.TryOpen();
+
+        /// <summary>Applies settings changed in the settings window.</summary>
+        public void OnSettingsChanged()
+        {
+            Sources.Invalidate();
+            if (!Config.HoverPreview) preview?.Hide();
+            list?.Recompose();
+        }
+
+        /// <summary>Shows the shopping list for this recipe, or closes it if it already shows it.</summary>
+        public void TogglePlan(RecipeEntry e, int crafts)
+        {
+            if (shopping.Shows(e)) shopping.Hide();
+            else shopping.Show(e, crafts);
+        }
+
+        public bool CyclePreview(int dir) => preview != null && preview.Cycle(dir);
+
+        // ---- Hidden items and Find -----------------------------------------------------------------
+
+        public void ToggleHidden(ItemStack stack)
+        {
+            string key = ItemIndex.KeyOf(stack);
+            if (key == null) return;
+            bool hide = !Config.Hidden.Remove(key);
+            if (hide) Config.Hidden.Add(key);
+            SaveConfig();
+            capi.ShowChatMessage(L.F("[JEI] {0}: {1}", (hide ? "Hidden" : "Shown again"), ItemIndex.SafeName(stack)) + (hide ? " (Ctrl+Shift+click it in Recent, or .jeiunhide, to show it again)" : ""));
+        }
+
+        private const int HighlightSlot = 5317; // own highlight slot id, so other mods' highlights stay
+
+        /// <summary>Highlights nearby containers that hold the item (Ctrl+click), for 15 seconds.</summary>
+        public void Find(ItemStack stack)
+        {
+            if (stack?.Collectible == null) return;
+            if (Config.StorageRadius <= 0) { capi.ShowChatMessage(L.T("[JEI] Find needs StorageRadius above 0 in the config.")); return; }
+            Sources src = Sources.Gather(capi, Config.StorageRadius, fresh: true);
+            var found = new List<BlockPos>();
+            foreach (var (pos, inv) in src.NearbyContainers)
+                foreach (ItemSlot slot in inv)
+                    if (slot?.Itemstack?.Collectible == stack.Collectible) { found.Add(pos.Copy()); break; }
+            IPlayer player = capi.World.Player;
+            capi.World.HighlightBlocks(player, HighlightSlot, found, EnumHighlightBlocksMode.Absolute, EnumHighlightShape.Arbitrary);
+            if (found.Count == 0)
+            {
+                capi.ShowChatMessage(L.F("[JEI] No {0} in containers within {1} blocks", ItemIndex.SafeName(stack), Config.StorageRadius) + (capi.IsSinglePlayer ? "." : " that you opened this session."));
+                return;
+            }
+            capi.ShowChatMessage(L.F("[JEI] {0}: {1} container(s) highlighted.", ItemIndex.SafeName(stack), found.Count));
+            capi.Event.RegisterCallback(_ => capi.World.HighlightBlocks(player, HighlightSlot, new List<BlockPos>()), 15000);
+        }
+
         // ---- Bookmarks and history -----------------------------------------------------------------
 
         public bool IsBookmarked(ItemStack stack)
@@ -245,7 +372,7 @@ namespace JeiForVS
             if (added) Config.Bookmarks.Insert(0, key);
             SaveConfig();
             list?.OnListsChanged();
-            capi.ShowChatMessage($"[JEI] {(added ? "Bookmarked" : "Removed bookmark")}: {ItemIndex.SafeName(stack)}");
+            capi.ShowChatMessage(L.F("[JEI] {0}: {1}", (added ? "Bookmarked" : "Removed bookmark"), ItemIndex.SafeName(stack)));
         }
 
         private bool BookmarkHovered()
@@ -302,6 +429,7 @@ namespace JeiForVS
 
         public override void Dispose()
         {
+            Sources.ForgetOpened(); // static: must not leak into the next world
             if (inventoryDialog != null)
             {
                 inventoryDialog.OnOpened -= OnInventoryOpened;
@@ -311,6 +439,10 @@ namespace JeiForVS
             list?.TryClose();
             view?.TryClose();
             preview?.TryClose();
+            shopping?.TryClose();
+            shopping?.Dispose();
+            settings?.TryClose();
+            settings?.Dispose();
             list?.Dispose();
             view?.Dispose();
             preview?.Dispose();

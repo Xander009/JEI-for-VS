@@ -2,13 +2,13 @@
   "type": "code",
   "modid": "jeiforvs",
   "name": "JEI for VS",
-  "description": "JEI-style item list and recipe viewer that replaces the handbook. Opens next to the inventory: search (any word order, \"phrases\", @mod, #code, $tooltip, -exclude, a | b), mod filter, craftable-now filter that counts nearby storage, bookmarks, recent items, recipe hover previews, recipes (R / left click) and uses (U / right click), one-click crafting grid fill from inventory and open containers, and cheat mode for players with the give privilege.",
+  "description": "Item list and recipe viewer for Vintage Story, inspired by Minecraft's Just Enough Items (not affiliated with JEI or its authors). Opens next to the inventory: search, bookmarks, recent items, recipes (R) and uses (U) for crafting, cooking, smithing, drops and more, hover previews, craftable-now filter that counts nearby storage, one-click crafting grid fill, and cheat mode for players with the give privilege. H keeps the vanilla handbook unless you switch it in the settings. Client-only; install it on the server too to fill the grid from nearby chests.",
   "authors": ["Alex"],
-  "version": "1.0.005",
+  "version": "1.0.7",
   "dependencies": {
     "game": "1.22.7"
   },
-  "side": "client",
-  "requiredOnClient": true,
+  "side": "universal",
+  "requiredOnClient": false,
   "requiredOnServer": false
 }

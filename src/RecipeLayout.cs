@@ -20,7 +20,57 @@ namespace JeiForVS
             return Math.Max(1, (e.Inputs.Length + w - 1) / w);
         }
 
-        public static double Height(RecipeEntry e) => Rows(e) * S + (e.Info != null ? 22 : 0) + 14;
+        public static double Height(RecipeEntry e) => Rows(e) * S + InfoHeight(e) + PatternHeight(e) + 14;
+
+        private const int PatternCols = 5;  // layers per row; 5 x 54 px fits both the recipe view and the hover preview
+        private const double Cell = 3, LayerStep = 16 * Cell + 6;
+
+        private static int Layers(RecipeEntry e) => e.Voxels?.GetLength(1) ?? 0;
+
+        private static double PatternHeight(RecipeEntry e)
+        {
+            int n = Layers(e);
+            return n == 0 ? 0 : 18 + (n + PatternCols - 1) / PatternCols * LayerStep;
+        }
+
+        /// <summary>Top-down view of every layer, bottom layer first, so the shape can be built without the in-world picker.</summary>
+        private static double AddPattern(GuiComposer c, ElementBounds bg, RecipeEntry e, double y, double width)
+        {
+            bool[,,] v = e.Voxels;
+            int sx = v.GetLength(0), layers = v.GetLength(1), sz = v.GetLength(2);
+            int count = 0;
+            foreach (bool b in v) if (b) count++;
+            ElementBounds labelB = ElementBounds.Fixed(0, y, width, 16);
+            ElementBounds drawB = ElementBounds.Fixed(0, y + 18, width, PatternHeight(e) - 18);
+            bg.WithChildren(labelB, drawB);
+            c.AddStaticText(L.F("Shape: {0} layers, {1} voxels (bottom layer first)", layers, count), CairoFont.WhiteDetailText(), labelB);
+            c.AddStaticCustomDraw(drawB, (ctx, surface, b) =>
+            {
+                double cell = GuiElement.scaled(Cell), step = GuiElement.scaled(LayerStep);
+                for (int l = 0; l < layers; l++)
+                {
+                    double ox = b.drawX + (l % PatternCols) * step, oy = b.drawY + (l / PatternCols) * step;
+                    ctx.SetSourceRGBA(0, 0, 0, 0.35);
+                    ctx.Rectangle(ox, oy, sx * cell, sz * cell);
+                    ctx.Fill();
+                    ctx.SetSourceRGBA(0.85, 0.75, 0.55, 1);
+                    for (int x = 0; x < sx; x++)
+                        for (int z = 0; z < sz; z++)
+                            if (v[x, l, z]) ctx.Rectangle(ox + x * cell, oy + z * cell, cell, cell);
+                    ctx.Fill();
+                }
+            });
+            return y + PatternHeight(e);
+        }
+
+        // shortcut: estimates wrapped lines at ~55 characters (detail font, recipe view width); exact only with Cairo measuring.
+        private static double InfoHeight(RecipeEntry e)
+        {
+            if (e.Info == null) return 0;
+            int lines = 0;
+            foreach (string para in e.Info.Split('\n')) lines += Math.Max(1, (para.Length + 54) / 55);
+            return lines * 17 + 5;
+        }
 
         /// <summary>
         /// Adds the row at <paramref name="y"/> and returns the y below it. Fills <paramref name="inv"/> from <paramref name="slot"/>,
@@ -59,11 +109,13 @@ namespace JeiForVS
             y += rows * S + 4;
             if (e.Info != null)
             {
-                ElementBounds infoB = ElementBounds.Fixed(0, y, width, 20);
+                double h = InfoHeight(e);
+                ElementBounds infoB = ElementBounds.Fixed(0, y, width, h - 2);
                 bg.WithChildren(infoB);
                 c.AddStaticText(e.Info, CairoFont.WhiteDetailText(), infoB);
-                y += 22;
+                y += h;
             }
+            if (Layers(e) > 0) y = AddPattern(c, bg, e, y, width);
             return y + 10;
         }
 
@@ -73,6 +125,12 @@ namespace JeiForVS
             AutoFill.Have.NearbyOnly => "#a08020",
             _ => null
         };
+
+        public static bool CtrlHeld(ICoreClientAPI capi)
+        {
+            bool[] keys = capi.Input.KeyboardKeyStateRaw;
+            return keys[(int)GlKeys.ControlLeft] || keys[(int)GlKeys.ControlRight];
+        }
 
         public static bool ShiftHeld(ICoreClientAPI capi)
         {

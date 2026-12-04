@@ -29,11 +29,25 @@ namespace JeiForVS
         public override double DrawOrder => 0.9; // above normal dialogs, below tooltips
 
         public ItemStack ShownFor => IsOpened() ? shownFor : null;
+        public int RecipeIndex { get; private set; }
+        private double shownX, shownY;
+
+        /// <summary>Shows the next or previous recipe of the item on display. False when nothing is shown.</summary>
+        public bool Cycle(int dir)
+        {
+            if (ShownFor == null) return false;
+            Show(shownFor, shownX, shownY, RecipeIndex + dir);
+            return true;
+        }
 
         /// <summary>Shows the first recipe of <paramref name="stack"/>; offsets are in unscaled GUI units from the list edge.</summary>
-        public void Show(ItemStack stack, double listOuterWidth, double mouseY)
+        public void Show(ItemStack stack, double listOuterWidth, double mouseY, int recipeIndex = 0)
         {
             List<RecipeEntry> recipes = jei.Recipes.RecipesFor(stack);
+            if (recipes.Count > 0) recipeIndex = ((recipeIndex % recipes.Count) + recipes.Count) % recipes.Count;
+            RecipeIndex = recipeIndex;
+            shownX = listOuterWidth;
+            shownY = mouseY;
             int uses = jei.Recipes.UsesOf(stack).Count;
             if (recipes.Count == 0 && uses == 0) { Hide(); return; }
 
@@ -51,13 +65,13 @@ namespace JeiForVS
                 .WithFixedAlignmentOffset(listLeft ? x : -x, y);
 
             double width = RecipeLayout.OutX + RecipeLayout.S;
-            RecipeEntry e = recipes.Count > 0 ? recipes[0] : null;
+            RecipeEntry e = recipes.Count > 0 ? recipes[recipeIndex] : null;
             inv = new DummyInventory(capi, e != null ? RecipeLayout.SlotCount(e) : 1);
             cycling.Clear();
 
             ElementBounds headB = ElementBounds.Fixed(0, 0, width, 22);
             bg.WithChildren(headB);
-            string head = e != null ? $"{ItemIndex.SafeName(stack)}  ({e.Category})" : ItemIndex.SafeName(stack);
+            string head = e != null ? $"{ItemIndex.SafeName(stack)}  ({L.Cat(e.Category)})" : ItemIndex.SafeName(stack);
 
             SingleComposer?.Dispose();
             GuiComposer c = capi.Gui.CreateCompo("jeiforvs-preview", dialog)
@@ -72,7 +86,7 @@ namespace JeiForVS
                 yy = RecipeLayout.Add(c, bg, inv, ref slot, e, yy, width, jei.Items, cycling, "0", out _);
             }
 
-            string foot = (recipes.Count > 0 ? $"R: {recipes.Count} recipe{(recipes.Count == 1 ? "" : "s")}" : "No recipe")
+            string foot = (recipes.Count > 1 ? L.F("R: {0}/{1} recipes (Shift+wheel)", recipeIndex + 1, recipes.Count) : recipes.Count == 1 ? "R: 1 recipe" : "No recipe")
                 + (uses > 0 ? $"    U: {uses} use{(uses == 1 ? "" : "s")}" : "");
             ElementBounds footB = ElementBounds.Fixed(0, yy, width, 20);
             bg.WithChildren(footB);

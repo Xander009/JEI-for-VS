@@ -22,7 +22,10 @@ namespace JeiForVS
         private readonly string[] codes;
         private readonly string[] mods;      // "domain modname", for @ search
         public readonly string[] Domains;    // exact mod domain, for the mod filter
-        private string[] tooltips;
+        private string[] tooltips;          // built a few ms per tick on first # search; null entries not built yet
+        private int tooltipsDone;
+        private long tooltipTick;
+        private string[] categories;        // tags + derived categories ($ search), built on first use
         private readonly Dictionary<string, int> byKey = new();
         private readonly Dictionary<string, int> byCode = new();
         private readonly ICoreClientAPI capi;
@@ -41,12 +44,18 @@ namespace JeiForVS
         private int[] groupOf;
         private readonly List<int[]> groups = new();
 
+        /// <summary>Milliseconds per build phase, for the load log.</summary>
+        public string Timing { get; private set; }
+
         public ItemIndex(ICoreClientAPI capi)
         {
             this.capi = capi;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            bool cached = ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallstacks") != null;
             // The survival handbook already builds this list at LevelFinalize; reuse it instead of a second pass.
             ItemStack[] source = ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallstacks") ?? BuildStacks(capi);
 
+            long tSource = sw.ElapsedMilliseconds;
             // Alphabetical by display name, item code as tie-breaker. Sorted into a new array: the source is the handbook's shared cache.
             var sorted = source
                 .Select((s, at) => (stack: s, name: SafeName(s), at))
@@ -56,6 +65,7 @@ namespace JeiForVS
             // Own copies at stack size 1: the list shows no stack counts, and the handbook cache stays untouched.
             Stacks = sorted.Select(p => { ItemStack c = p.stack.Clone(); c.StackSize = 1; return c; }).ToArray();
             gameOrder = sorted.Select(p => p.at).ToArray();
+            long tSort = sw.ElapsedMilliseconds;
 
             var modNames = new Dictionary<string, string>();
             foreach (Mod mod in capi.ModLoader.Mods)
@@ -82,11 +92,13 @@ namespace JeiForVS
                 domainsSeen.Add(domain);
             }
 
+            long tKeys = sw.ElapsedMilliseconds;
             BuildGroups();
+            Timing = $"stacks {tSource} ms ({(cached ? "handbook cache" : "built")}), names + sort {tSort - tSource} ms, keys {tKeys - tSort} ms, groups {sw.ElapsedMilliseconds - tKeys} ms";
 
             foreach (string d in domainsSeen)
             {
-                string name = d == "game" ? "Vintage Story" : modNames.TryGetValue(d, out string n) ? n : d;
+                string name = d == "game" ? L.T("Vintage Story") : modNames.TryGetValue(d, out string n) ? n : d;
                 ModList.Add((d, name));
             }
             ModList.Sort((a, b) => a.domain == "game" ? -1 : b.domain == "game" ? 1 : string.Compare(a.name, b.name, StringComparison.OrdinalIgnoreCase));
@@ -224,6 +236,13 @@ namespace JeiForVS
 
         public bool HasRecipe(int i) => hasRecipe == null || hasRecipe[i];
 
+        /// <summary>Marks the stack (and its key's stack) as having a recipe, for recipes added through the API.</summary>
+        public void MarkHasRecipe(ItemStack s)
+        {
+            int i = IndexOf(s);
+            if (i >= 0 && hasRecipe != null) hasRecipe[i] = true;
+        }
+
         /// <summary>Keeps the first hit of each variant group, so a group takes one slot showing the variant that matched.</summary>
         public List<int> CollapseVariants(List<int> hits)
         {
@@ -275,30 +294,83 @@ namespace JeiForVS
 
         public int IndexOf(ItemStack s) => IndexOfKey(KeyOf(s));
 
+        private static readonly Regex Markup = new("<[^>]*>", RegexOptions.Compiled);
+
+        /// <summary>Tooltip index progress, 0..1. Below 1 while it is still being built in the background.</summary>
+        public float TooltipProgress => tooltips == null ? 0 : tooltipsDone / (float)Math.Max(1, Stacks.Length);
+
+        /// <summary>Raised on the main thread once every tooltip is indexed, so a # search can refresh.</summary>
+        public event Action TooltipsReady;
+
+        /// <summary>
+        /// Starts building tooltip text (# search). GetHeldItemInfo for every stack takes seconds with many mods,
+        /// so it runs a few milliseconds per game tick instead of freezing the first search.
+        /// </summary>
         private void EnsureTooltips()
         {
             if (tooltips != null) return;
-            var tags = new Regex("<[^>]*>", RegexOptions.Compiled);
+            tooltips = new string[Stacks.Length];
+            tooltipTick = capi.Event.RegisterGameTickListener(_ => BuildTooltipsStep(), 20);
+        }
+
+        private void BuildTooltipsStep()
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var sb = new StringBuilder();
+            while (tooltipsDone < Stacks.Length && sw.ElapsedMilliseconds < 4)
+            {
+                int i = tooltipsDone++;
+                sb.Clear();
+                try { Stacks[i].Collectible.GetHeldItemInfo(new DummySlot(Stacks[i]), sb, capi.World, false); } catch { }
+                tooltips[i] = Markup.Replace(sb.ToString(), " ").ToLowerInvariant();
+            }
+            if (tooltipsDone < Stacks.Length) return;
+            capi.Event.UnregisterGameTickListener(tooltipTick);
+            TooltipsReady?.Invoke();
+        }
+
+        private static readonly HashSet<EnumTool> Weapons = new() { EnumTool.Sword, EnumTool.Spear, EnumTool.Bow, EnumTool.Sling, EnumTool.Club, EnumTool.Crossbow, EnumTool.Firearm, EnumTool.Halberd, EnumTool.Mace, EnumTool.Javelin, EnumTool.Polearm, EnumTool.Poleaxe, EnumTool.Warhammer, EnumTool.Axe };
+
+        /// <summary>Tag names plus derived categories for $ search: block/item, tool type, weapon, food category, liquid, creative tabs.</summary>
+        private void EnsureCategories()
+        {
+            if (categories != null) return;
             var arr = new string[Stacks.Length];
             var sb = new StringBuilder();
             for (int i = 0; i < Stacks.Length; i++)
             {
-                sb.Clear();
-                try { Stacks[i].Collectible.GetHeldItemInfo(new DummySlot(Stacks[i]), sb, capi.World, false); } catch { }
-                arr[i] = tags.Replace(sb.ToString(), " ").ToLowerInvariant();
+                ItemStack s = Stacks[i];
+                CollectibleObject c = s.Collectible;
+                sb.Clear().Append(s.Class == EnumItemClass.Block ? "block " : "item ");
+                try
+                {
+                    if (c.Tool is EnumTool tool)
+                    {
+                        sb.Append("tool ").Append(tool.ToString().ToLowerInvariant()).Append(' ');
+                        if (Weapons.Contains(tool)) sb.Append("weapon ");
+                    }
+                    if (c.NutritionProps != null) sb.Append("food ").Append(c.NutritionProps.FoodCategory.ToString().ToLowerInvariant()).Append(' ');
+                    if (c.MatterState == EnumMatterState.Liquid) sb.Append("liquid ");
+                    if (c.Attributes?["protectionModifiers"].Exists == true) sb.Append("armor ");
+                    if (c.CreativeInventoryTabs != null) foreach (string tab in c.CreativeInventoryTabs) sb.Append(tab.ToLowerInvariant()).Append(' ');
+                    foreach (string tag in capi.CollectibleTagRegistry.SlowEnumerateTagNames(c.GetTags(s))) sb.Append(tag.ToLowerInvariant()).Append(' ');
+                }
+                catch { }
+                arr[i] = sb.ToString();
             }
-            tooltips = arr;
+            categories = arr;
         }
 
         /// <summary>
-        /// JEI-style search. Space separated terms must all match, in any order. <c>"two words"</c> matches the phrase,
-        /// <c>@mod</c> mod id/name, <c>#code</c> item code, <c>$text</c> tooltip, <c>-term</c> excludes,
+        /// JEI-style search, same prefixes as JEI. Space separated terms must all match, in any order. <c>"two words"</c> matches
+        /// the phrase, <c>@mod</c> mod id/name, <c>#text</c> tooltip, <c>$tag</c> tag or category, <c>&amp;code</c> item code, <c>-term</c> excludes,
         /// and <c>a | b</c> matches either side. Only indices passing <paramref name="pre"/> are returned.
         /// </summary>
         public List<int> Filter(string query, System.Func<int, bool> pre = null, IEnumerable<int> subset = null)
         {
             List<List<string>> alternatives = Parse(query);
-            if (alternatives.Any(a => a.Any(t => t.TrimStart('-').StartsWith("$")))) EnsureTooltips();
+            if (alternatives.Any(a => a.Any(t => t.TrimStart('-').StartsWith("#")))) EnsureTooltips();
+            if (alternatives.Any(a => a.Any(t => t.TrimStart('-').StartsWith("$")))) EnsureCategories();
 
             var result = new List<int>();
             IEnumerable<int> candidates = subset ?? Enumerable.Range(0, Stacks.Length);
@@ -322,7 +394,7 @@ namespace JeiForVS
                 if (tok.Length > 0)
                 {
                     string t = tok.ToString();
-                    if (t != "-" && t != "@" && t != "#" && t != "$") cur.Add(t);
+                    if (t != "-" && t != "@" && t != "#" && t != "$" && t != "&") cur.Add(t);
                 }
                 tok.Clear();
             }
@@ -353,8 +425,9 @@ namespace JeiForVS
                 string t = neg ? raw.Substring(1) : raw;
                 bool hit;
                 if (t.Length > 1 && t[0] == '@') hit = mods[i].Contains(t.Substring(1), StringComparison.Ordinal);
-                else if (t.Length > 1 && t[0] == '#') hit = codes[i].Contains(t.Substring(1), StringComparison.Ordinal);
-                else if (t.Length > 1 && t[0] == '$') hit = tooltips[i].Contains(t.Substring(1), StringComparison.Ordinal) || names[i].Contains(t.Substring(1), StringComparison.Ordinal);
+                else if (t.Length > 1 && t[0] == '&') hit = codes[i].Contains(t.Substring(1), StringComparison.Ordinal);
+                else if (t.Length > 1 && t[0] == '$') hit = categories[i].Contains(t.Substring(1), StringComparison.Ordinal);
+                else if (t.Length > 1 && t[0] == '#') hit = (tooltips[i]?.Contains(t.Substring(1), StringComparison.Ordinal) ?? false) || names[i].Contains(t.Substring(1), StringComparison.Ordinal);
                 else hit = names[i].Contains(t, StringComparison.Ordinal);
                 if (hit == neg) return false;
             }

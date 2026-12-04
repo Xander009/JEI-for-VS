@@ -22,12 +22,13 @@
     <Reference Include="VSSurvivalMod"><HintPath>$(GameRefs)\VSSurvivalMod.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="VSEssentials"><HintPath>$(GameRefs)\VSEssentials.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="cairo-sharp"><HintPath>$(GameRefs)\cairo-sharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="protobuf-net"><HintPath>$(GameRefs)\protobuf-net.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Newtonsoft.Json"><HintPath>$(GameRefs)\Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
 
   <Target Name="PackMod" AfterTargets="Build">
     <PropertyGroup>
-      <!-- Zip named after the modinfo.json version (JeiForVS_1.0.001.zip), so the user sees which build is installed. -->
+      <!-- Zip named after the modinfo.json version (JeiForVS_1.0.7.zip), so the user sees which build is installed. -->
       <ModVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/resources/modinfo.json')), '"version"\s*:\s*"([^"]+)"').Groups[1].Value)</ModVersion>
       <ZipName>$(AssemblyName)_$(ModVersion).zip</ZipName>
     </PropertyGroup>
@@ -39,13 +40,14 @@
     </ItemGroup>
     <Delete Files="@(OldZips)" />
     <MakeDir Directories="$(ModOutputDir)" Condition="!Exists('$(ModOutputDir)')" />
+    <!-- tar.exe, not Compress-Archive: PowerShell 5 writes "\" into zip paths, which the game can't read inside assets/. -->
     <Exec
       Condition="$([MSBuild]::IsOSPlatform('Windows'))"
-      Command="powershell -NoProfile -Command &quot;Compress-Archive -Force -Path '$(OutputPath)$(AssemblyName).dll','resources\modinfo.json' -DestinationPath '$(ModOutputDir)\$(ZipName)'&quot;"
+      Command="&quot;$(SystemRoot)\System32\tar.exe&quot; -a -c -f &quot;$(ModOutputDir)\$(ZipName)&quot; -C &quot;$(MSBuildProjectDirectory)\$(OutputPath).&quot; $(AssemblyName).dll -C &quot;$(MSBuildProjectDirectory)\resources&quot; modinfo.json modicon.png assets"
     />
     <Exec
       Condition="!$([MSBuild]::IsOSPlatform('Windows'))"
-      Command="cd '$(MSBuildProjectDirectory)' &amp;&amp; zip -j '$(ModOutputDir)/$(ZipName)' '$(OutputPath)$(AssemblyName).dll' resources/modinfo.json"
+      Command="cd '$(MSBuildProjectDirectory)' &amp;&amp; zip -j '$(ModOutputDir)/$(ZipName)' '$(OutputPath)$(AssemblyName).dll' resources/modinfo.json resources/modicon.png &amp;&amp; cd resources &amp;&amp; zip -r '$(ModOutputDir)/$(ZipName)' assets"
     />
     <Copy SourceFiles="$(ModOutputDir)/$(ZipName)" DestinationFolder="$(MSBuildProjectDirectory)" />
     <Message Text="=== JEI for VS installed to $(ModOutputDir)/$(ZipName) (copy in project folder) ===" Importance="High" />

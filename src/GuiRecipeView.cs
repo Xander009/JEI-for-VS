@@ -14,7 +14,7 @@ namespace JeiForVS
     public class GuiRecipeView : GuiDialog
     {
         private const double S = RecipeLayout.S;
-        private const double Width = RecipeLayout.OutX + S + 60;
+        private const double Width = RecipeLayout.OutX + S + 110; // two button columns: + / All, Plan
 
         private readonly JeiSystem jei;
         private readonly Stack<(ItemStack stack, bool uses, int cat, int page)> history = new();
@@ -111,7 +111,7 @@ namespace JeiForVS
             List<RecipeEntry> list = !uses ? jei.Recipes.UsesOf(focus) : jei.Recipes.RecipesFor(focus);
             if (list.Count == 0)
             {
-                capi.TriggerIngameError(this, "jeiforvs-none", (!uses ? "No uses found for " : "No recipes found for ") + ItemIndex.SafeName(focus));
+                capi.TriggerIngameError(this, "jeiforvs-none", !uses ? L.F("No uses found for {0}", ItemIndex.SafeName(focus)) : L.F("No recipes found for {0}", ItemIndex.SafeName(focus)));
                 return;
             }
             history.Push((focus, uses, cat, page));
@@ -164,7 +164,7 @@ namespace JeiForVS
                 .WithAlignment(listLeft ? EnumDialogArea.CenterMiddle : EnumDialogArea.LeftMiddle)
                 .WithFixedAlignmentOffset(listLeft ? 0 : 10, 0);
 
-            string title = (uses ? "Uses of " : "Recipes for ") + ItemIndex.SafeName(focus);
+            string title = uses ? L.F("Uses of {0}", ItemIndex.SafeName(focus)) : L.F("Recipes for {0}", ItemIndex.SafeName(focus));
             CairoFont small = CairoFont.WhiteSmallText();
             CairoFont left = CairoFont.WhiteSmallText();
 
@@ -184,33 +184,32 @@ namespace JeiForVS
             ElementBounds catalystB = ElementStdBounds.SlotGrid(EnumDialogArea.None, Width - S, 35, 1, 1);
             bg.WithChildren(backB, swapB, markB, catPrevB, catNextB, catB, catalystB);
 
-            // How many crafts "+" adds; shared by every recipe on the page and kept while the dialog is open.
-            if (shown.Any(e => e.Grid != null))
+            // How many crafts "+" adds and "Plan" plans for; shared by every recipe on the page and kept while the dialog is open.
             {
                 ElementBounds batchLabelB = ElementBounds.Fixed(188, 39, 45, 24);
                 ElementBounds batchB = ElementBounds.Fixed(235, 35, 60, 24);
                 bg.WithChildren(batchLabelB, batchB);
-                c.AddStaticText("Crafts", left, batchLabelB)
+                c.AddStaticText(L.T("Crafts"), left, batchLabelB)
                  .AddNumberInput(batchB, OnBatchChanged, CairoFont.TextInput(), "batch")
-                 .AddHoverText("How many crafts the + button adds to the crafting grid.", small, 250, batchLabelB);
+                 .AddHoverText(L.T("How many crafts the + button adds to the crafting grid, and how many Plan plans for."), small, 250, batchLabelB);
             }
 
-            if (history.Count > 0) c.AddSmallButton("Back", () => { Defer(Back); return true; }, backB);
+            if (history.Count > 0) c.AddSmallButton(L.T("Back"), () => { Defer(Back); return true; }, backB);
             bool marked = jei.IsBookmarked(focus);
-            c.AddSmallButton(uses ? "Recipes" : "Uses", () => { Defer(SwapMode); return true; }, swapB)
-             .AddHoverText(uses ? "Show how this item is made (R)" : "Show what this item is used in (U)", small, 250, swapB)
+            c.AddSmallButton(uses ? L.T("Recipes") : L.T("Uses"), () => { Defer(SwapMode); return true; }, swapB)
+             .AddHoverText(uses ? L.T("Show how this item is made (R)") : L.T("Show what this item is used in (U)"), small, 250, swapB)
              .AddSmallButton(marked ? "-B" : "+B", () => { Defer(ToggleBookmark); return true; }, markB)
-             .AddHoverText(marked ? "Remove bookmark (A)" : "Bookmark this item (A)", small, 200, markB)
+             .AddHoverText(marked ? L.T("Remove bookmark (A)") : L.T("Bookmark this item (A)"), small, 200, markB)
              .AddSmallButton("<", () => { Defer(() => FlipCat(-1)); return true; }, catPrevB)
              .AddSmallButton(">", () => { Defer(() => FlipCat(1)); return true; }, catNextB)
-             .AddStaticText($"{cats[cat]}  ({inCat.Count})   [{cat + 1}/{cats.Count}]", left, catB);
+             .AddStaticText($"{L.Cat(cats[cat])}  ({inCat.Count})   [{cat + 1}/{cats.Count}]", left, catB);
 
             int slot = 0;
             if (catalyst != null)
             {
                 inv[slot].Itemstack = catalyst;
                 c.AddItemSlotGrid(inv, null, 1, new[] { slot }, catalystB, "catalyst")
-                 .AddHoverText("Made with / in this. Click for its recipes.", small, 220, catalystB.FlatCopy().WithFixedOffset(0, -30).WithFixedSize(S, 25));
+                 .AddHoverText(L.T("Made with / in this. Left click: its recipes. Right click: everything made here."), small, 220, catalystB.FlatCopy().WithFixedOffset(0, -30).WithFixedSize(S, 25));
             }
             slot++;
 
@@ -237,13 +236,13 @@ namespace JeiForVS
                 ElementBounds vPageB = ElementBounds.Fixed(75 + VariantCols * S, y + (S - 16) / 2, 40, 20);
                 bg.WithChildren(vPrevB, vGridB, vNextB, vPageB);
                 c.AddItemSlotGrid(inv, null, VariantCols, vSlots.ToArray(), vGridB, "variants")
-                 .AddHoverText($"{variants.Length} variants of this item, page {variantPage + 1}/{variantPages}. Click one to see its {(uses ? "uses" : "recipes")}.",
+                 .AddHoverText(L.F("{0} variants of this item, page {1}/{2}. Click one to see its {3}.", variants.Length, variantPage + 1, variantPages, (uses ? "uses" : "recipes")),
                      small, 260, vGridB.FlatCopy().WithFixedOffset(0, -18).WithFixedSize(VariantCols * S, 16));
                 if (variantPages > 1)
                 {
                     c.AddSmallButton("<", () => { Defer(() => FlipVariants(-1)); return true; }, vPrevB)
                      .AddSmallButton(">", () => { Defer(() => FlipVariants(1)); return true; }, vNextB)
-                     .AddStaticText($"{variantPage + 1}/{variantPages}", left, vPageB);
+                     .AddStaticText(L.F("{0}/{1}", variantPage + 1, variantPages), left, vPageB);
                 }
             }
             y = 105 + S + 10;
@@ -255,6 +254,14 @@ namespace JeiForVS
                 y = RecipeLayout.Add(c, bg, inv, ref slot, e, y, Width, jei.Items, cycling, k.ToString(), out int[] inSlots);
                 shownEntries.Add((e, inSlots));
 
+                int planRows = RecipeLayout.Rows(e);
+                double planY = rowY + (planRows - 1) * S / 2 - 4;
+                ElementBounds planB = ElementBounds.Fixed(RecipeLayout.OutX + S + (e.Grid != null ? 58 : 10), planY, 44, 24);
+                bg.WithChildren(planB);
+                RecipeEntry planned = e;
+                c.AddSmallButton(L.T("Plan"), () => { Defer(() => jei.TogglePlan(planned, batch)); return true; }, planB)
+                 .AddHoverText(L.T("Shopping list for this recipe (Crafts box = how many): what you have, what is missing, what to craft first. Click again to close."), small, 280, planB);
+
                 if (e.Grid != null)
                 {
                     int rows = RecipeLayout.Rows(e);
@@ -264,9 +271,9 @@ namespace JeiForVS
                     bg.WithChildren(oneB, allB);
                     RecipeEntry entry = e;
                     c.AddSmallButton("+", () => { bool all = RecipeLayout.ShiftHeld(capi); Defer(() => Fill(entry, all)); return true; }, oneB)
-                     .AddHoverText("Add the number of crafts set in the Crafts box (top) to the crafting grid. Click again for more. Shift-click: as many as you can.", small, 250, oneB)
-                     .AddSmallButton("All", () => { Defer(() => Fill(entry, true)); return true; }, allB)
-                     .AddHoverText("Fill the crafting grid with as many crafts as your inventory and open containers allow. Shift-click the output slot to craft them all at once.", small, 300, allB);
+                     .AddHoverText(L.T("Add the number of crafts set in the Crafts box (top) to the crafting grid. Click again for more. Shift-click: as many as you can."), small, 250, oneB)
+                     .AddSmallButton(L.T("All"), () => { Defer(() => Fill(entry, true)); return true; }, allB)
+                     .AddHoverText(L.T("Fill the crafting grid with as many crafts as your inventory and open containers allow. Shift-click the output slot to craft them all at once."), small, 300, allB);
                 }
                 k++;
             }
@@ -277,7 +284,7 @@ namespace JeiForVS
             ElementBounds nextB = ElementBounds.Fixed(Width - 40, y + 4, 40, 24);
             bg.WithChildren(prevB, pageB, nextB);
             c.AddSmallButton("<", () => { Defer(() => FlipPage(-1)); return true; }, prevB)
-             .AddStaticText($"{page + 1} / {pages.Count}", CairoFont.WhiteSmallText().WithOrientation(EnumTextOrientation.Center), pageB)
+             .AddStaticText(L.F("{0} / {1}", page + 1, pages.Count), CairoFont.WhiteSmallText().WithOrientation(EnumTextOrientation.Center), pageB)
              .AddSmallButton(">", () => { Defer(() => FlipPage(1)); return true; }, nextB)
              .EndChildElements();
 
@@ -302,6 +309,7 @@ namespace JeiForVS
                 if (index < 0 || index >= grid.renderedSlots.Count) return false;
                 ItemStack stack = grid.renderedSlots.GetValueAtIndex(index)?.Itemstack;
                 if (stack == null) return false;
+                if (RecipeLayout.CtrlHeld(capi)) { jei.Find(stack); return false; }
                 bool showUses = lastButton == EnumMouseButton.Right;
                 Defer(() => jei.Show(stack, showUses));
                 return false;
@@ -359,7 +367,7 @@ namespace JeiForVS
         private void Fill(RecipeEntry e, bool max)
         {
             jei.EnsureInventoryOpen();
-            string error = AutoFill.Fill(capi, e, batch, max);
+            string error = AutoFill.Fill(capi, jei, e, batch, max);
             if (error != null) capi.TriggerIngameError(this, "jeiforvs-fill", error);
             UpdateMissing();
         }
@@ -416,6 +424,18 @@ namespace JeiForVS
         {
             lastButton = args.Button;
             base.OnMouseDown(args);
+        }
+
+        public override void OnKeyDown(KeyEvent args)
+        {
+            // Backspace goes back, unless the Crafts box is being edited.
+            if (args.KeyCode == (int)GlKeys.BackSpace && history.Count > 0 && SingleComposer?.CurrentTabIndexElement == null)
+            {
+                Defer(Back);
+                args.Handled = true;
+                return;
+            }
+            base.OnKeyDown(args);
         }
 
         public override void OnMouseWheel(MouseWheelEventArgs args)

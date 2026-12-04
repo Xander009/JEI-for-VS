@@ -4,6 +4,7 @@ using System.Linq;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Config;
+using Vintagestory.API.MathTools;
 
 namespace JeiForVS
 {
@@ -92,6 +93,12 @@ namespace JeiForVS
             return crafts;
         }
 
+        private static List<ItemType> InReach(ICoreClientAPI capi, Sources src) =>
+            (List<ItemType>)(src.InReachTypes ??= GroupByType(capi, src.Movable.Concat(src.Grid)));
+
+        private static List<ItemType> Everything(ICoreClientAPI capi, Sources src) =>
+            (List<ItemType>)(src.AllTypes ??= GroupByType(capi, src.Movable.Concat(src.Grid).Concat(src.Nearby)));
+
         /// <summary>Availability of each input cell: in reach (inventory, grid, open containers), only in nearby storage, or not at all.</summary>
         public static Have[] MissingCells(ICoreClientAPI capi, RecipeEntry e, Sources src)
         {
@@ -101,10 +108,10 @@ namespace JeiForVS
             if (e.Grid != null)
             {
                 var missing = new bool[e.Inputs.Length];
-                Plan(e, GroupByType(capi, inReach), 1, out _, missing);
+                Plan(e, InReach(capi, src), 1, out _, missing);
                 if (!missing.Any(m => m)) return result;
                 var missingAll = new bool[e.Inputs.Length];
-                if (src.Nearby.Count > 0) Plan(e, GroupByType(capi, inReach.Concat(src.Nearby)), 1, out _, missingAll);
+                if (src.Nearby.Count > 0) Plan(e, Everything(capi, src), 1, out _, missingAll);
                 else missingAll = missing;
                 for (int i = 0; i < result.Length; i++)
                     result[i] = !missing[i] ? Have.Yes : missingAll[i] ? Have.No : Have.NearbyOnly;
@@ -126,13 +133,16 @@ namespace JeiForVS
         /// <summary>Collectibles with at least one grid recipe craftable from everything in reach plus nearby storage.</summary>
         public static HashSet<CollectibleObject> CraftableNow(ICoreClientAPI capi, RecipeIndex recipes, Sources src)
         {
-            var types = GroupByType(capi, src.Movable.Concat(src.Grid).Concat(src.Nearby));
+            var types = Everything(capi, src);
             var set = new HashSet<CollectibleObject>();
             if (types.Count == 0) return set;
+            var held = new HashSet<CollectibleObject>(types.Select(t => t.Sample.Collectible));
             foreach (RecipeEntry e in recipes.GridEntries)
             {
                 if (set.Contains(e.Output.Collectible)) continue;
                 if (e.Grid.Width > GridSize || e.Grid.Height > GridSize) continue;
+                // Fast reject: a cell that takes exactly one item you don't have anywhere.
+                if (e.Inputs.Any(i => i?.ExactCollectible is CollectibleObject c && !held.Contains(c))) continue;
                 if (Plan(e, types, 1, out _, null) > 0) set.Add(e.Output.Collectible);
             }
             return set;
@@ -142,17 +152,51 @@ namespace JeiForVS
         /// Adds count crafts to the grid (topping it up if it already holds this recipe), or as many as
         /// possible when max is set. Returns null on success, otherwise a message for the player.
         /// </summary>
-        public static string Fill(ICoreClientAPI capi, RecipeEntry e, int count, bool max)
+        /// <summary>
+        /// Nearby container slots the server may move from (JEI installed on the server, within its pull radius).
+        /// Moves from them are batched into one PullRequest; the server checks access and syncs both inventories.
+        /// </summary>
+        private class Puller
+        {
+            public readonly Dictionary<ItemSlot, (BlockPos pos, int slot)> Remote = new();
+            public readonly Dictionary<ItemSlot, int> Taken = new();  // already requested per slot (the client copy doesn't change)
+            public readonly PullRequest Request = new();
+            public IList<ItemSlot> Grid;
+            public int Available(ItemSlot s) => s.StackSize - Taken.GetValueOrDefault(s);
+        }
+
+        private static Puller pull; // set only during Fill
+
+        public static string Fill(ICoreClientAPI capi, JeiSystem jei, RecipeEntry e, int count, bool max)
+        {
+            pull = null;
+            try { return FillInner(capi, jei, e, count, max); }
+            finally
+            {
+                if (pull?.Request.Moves.Count > 0) jei.SendPull(pull.Request);
+                pull = null;
+            }
+        }
+
+        private static string FillInner(ICoreClientAPI capi, JeiSystem jei, RecipeEntry e, int count, bool max)
         {
             IClientPlayer player = capi.World.Player;
-            if (e.Grid == null) return "Only crafting grid recipes can be filled.";
-            if (e.Grid.Width > GridSize || e.Grid.Height > GridSize) return "Recipe is larger than the crafting grid.";
+            if (e.Grid == null) return L.T("Only crafting grid recipes can be filled.");
+            if (e.Grid.Width > GridSize || e.Grid.Height > GridSize) return L.T("Recipe is larger than the crafting grid.");
             if (player.WorldData.CurrentGameMode == EnumGameMode.Creative || player.WorldData.CurrentGameMode == EnumGameMode.Spectator)
-                return "The crafting grid is only available in survival.";
+                return L.T("The crafting grid is only available in survival.");
 
-            Sources src = Sources.Gather(capi, 0, fresh: true);
-            if (src.Grid.Count < GridSize * GridSize) return "Crafting grid not found.";
+            Sources src = Sources.Gather(capi, jei.PullRadius, fresh: true);
+            if (src.Grid.Count < GridSize * GridSize) return L.T("Crafting grid not found.");
             List<ItemSlot> storage = src.Movable.ToList();
+            if (jei.PullRadius > 0)
+            {
+                pull = new Puller { Grid = src.Grid };
+                foreach (var (pos, inv) in src.NearbyContainers)
+                    for (int i = 0; i < inv.Count; i++)
+                        if (inv[i] != null && !inv[i].Empty) pull.Remote[inv[i]] = (pos, i);
+                storage.AddRange(pull.Remote.Keys); // own inventory first, so it is used before containers
+            }
 
             count = Math.Max(1, count);
             // Grid already laid out for this recipe: top every cell up by count more crafts.
@@ -163,19 +207,19 @@ namespace JeiForVS
             }
 
             // Check before touching anything, counting what is already in the grid as available.
-            if (Plan(e, GroupByType(capi, storage.Concat(src.Grid)), 1, out _, null) == 0) return "Missing ingredients.";
+            if (Plan(e, GroupByType(capi, storage.Concat(src.Grid)), 1, out _, null) == 0) return L.T("Missing ingredients.");
 
             // 1. Return current grid contents to the player's own inventory.
             foreach (ItemSlot slot in src.Grid)
             {
                 if (slot.Empty) continue;
                 MoveToStorage(capi, slot, src.Player);
-                if (!slot.Empty) return "Not enough inventory space to clear the crafting grid.";
+                if (!slot.Empty) return L.T("Not enough inventory space to clear the crafting grid.");
             }
 
             // 2. Plan against storage only and move.
             int crafts = Plan(e, GroupByType(capi, storage), max ? 64 : count, out ItemType[] cellType, null);
-            if (crafts == 0) return "Missing ingredients.";
+            if (crafts == 0) return L.T("Missing ingredients.");
 
             int w = e.Grid.Width;
             for (int cell = 0; cell < e.Inputs.Length; cell++)
@@ -191,10 +235,10 @@ namespace JeiForVS
                     if (from.Empty || !from.Itemstack.Equals(capi.World, type.Sample, GlobalConstants.IgnoredStackAttributes)) continue;
                     need -= Move(capi, from, target, Math.Min(need, from.StackSize));
                 }
-                if (need > 0) return "Some ingredients could not be moved.";
+                if (need > 0) return L.T("Some ingredients could not be moved.");
             }
             Sources.Invalidate();
-            return !max && crafts < count ? $"Only had enough for {crafts} of {count} crafts." : null;
+            return !max && crafts < count ? L.F("Only had enough for {0} of {1} crafts.", crafts, count) : null;
         }
 
         /// <summary>
@@ -237,7 +281,7 @@ namespace JeiForVS
                 needs = Needs(capi, e, cellSlots, storage, current + added);
                 if (needs != null) break;
             }
-            if (added == 0) return "Not enough ingredients or grid space for another craft.";
+            if (added == 0) return L.T("Not enough ingredients or grid space for another craft.");
 
             foreach (var (slot, need0) in needs)
             {
@@ -249,9 +293,9 @@ namespace JeiForVS
                     if (src.Empty || !src.Itemstack.Equals(capi.World, sample, GlobalConstants.IgnoredStackAttributes)) continue;
                     need -= Move(capi, src, slot, Math.Min(need, src.StackSize));
                 }
-                if (need > 0) return "Some ingredients could not be moved.";
+                if (need > 0) return L.T("Some ingredients could not be moved.");
             }
-            return added < count ? $"Only had enough for {added} of {count} more crafts." : null;
+            return added < count ? L.F("Only had enough for {0} of {1} more crafts.", added, count) : null;
         }
 
         /// <summary>What each consumed cell needs to reach target crafts, or null if a stack would overflow or stock is short.</summary>
@@ -302,6 +346,16 @@ namespace JeiForVS
         private static int Move(ICoreClientAPI capi, ItemSlot src, ItemSlot dst, int quantity)
         {
             if (quantity <= 0 || src.Empty) return 0;
+            if (pull != null && pull.Remote.TryGetValue(src, out var at))
+            {
+                int gridSlot = pull.Grid.IndexOf(dst);
+                quantity = Math.Min(quantity, pull.Available(src));
+                if (gridSlot < 0 || quantity <= 0) return 0;
+                pull.Taken[src] = pull.Taken.GetValueOrDefault(src) + quantity;
+                pull.Request.Moves.Add(new PullMove { X = at.pos.X, Y = at.pos.Y, Z = at.pos.Z, Slot = at.slot,
+                    Code = src.Itemstack.Collectible.Code.ToString(), Quantity = quantity, GridSlot = gridSlot });
+                return quantity; // optimistic: the server's sync shows the real result
+            }
             var op = new ItemStackMoveOperation(capi.World, EnumMouseButton.Left, 0, EnumMergePriority.DirectMerge, quantity)
             {
                 ActingPlayer = capi.World.Player
