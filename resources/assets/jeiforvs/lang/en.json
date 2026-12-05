@@ -29,6 +29,7 @@
   "crafting-07f1a03f": "Crafting",
   "crafting-grid-not-found-e6de4b32": "Crafting grid not found.",
   "crafting-stopped-at-0-1-96608b0a": "Crafting stopped at {0}: {1}",
+  "crafting-stopped-no-room-in-your-ee2cb69d": "Crafting stopped: no room in your inventory for {0}.",
   "crafting-stopped-the-inventory-was-closed-cd887c24": "Crafting stopped: the inventory was closed.",
   "crafting-926412bb": "Crafting...",
   "crafts-64073556": "Crafts",

@@ -175,7 +175,6 @@ namespace JeiForVS
     {
         private const int MaxRows = 14;
         private const double Top = 52;       // the item rows start under the title and the button row
-        private const int StepDelayMs = 500; // between grid loads, so the server's result is back before the next load
         private readonly JeiSystem jei;
         private RecipeEntry entry;
         private int crafts;
@@ -296,8 +295,8 @@ namespace JeiForVS
         }
 
         /// <summary>
-        /// One grid load of steps[i] (done of its crafts made so far): fill the grid, take the output, then wait for the
-        /// server before the next load, which may need what this one made.
+        /// One grid load of steps[i] (done of its crafts made so far): fill the grid with as many crafts as the inventory has room
+        /// for, take the output, then wait for the server's answer before the next load, which may need what this one made.
         /// </summary>
         private void RunStep(RecipeEntry planned, List<(RecipeEntry recipe, int crafts)> steps, int i, int done)
         {
@@ -308,9 +307,16 @@ namespace JeiForVS
             if (!jei.InventoryOpen) { Finish(L.T("Crafting stopped: the inventory was closed.")); return; }
             string error = AutoFill.Fill(capi, jei, r, steps[i].crafts - done, false, false, out int filled);
             if (filled == 0) { Finish(L.F("Crafting stopped at {0}: {1}", ItemIndex.SafeName(r.Output), error ?? L.T("Missing ingredients."))); return; }
+            // Counted after filling, since the ingredients that left the inventory make room too; a smaller load frees less,
+            // so count again until the output fits. Ends: every round lays out fewer crafts.
+            for (int fit; (fit = AutoFill.CraftsThatFit(capi, r.Output, filled)) < filled;)
+            {
+                if (fit > 0) AutoFill.Fill(capi, jei, r, fit, false, false, out filled);
+                if (fit == 0 || filled == 0) { Finish(L.F("Crafting stopped: no room in your inventory for {0}.", ItemIndex.SafeName(r.Output))); return; }
+            }
             AutoFill.TakeOutput(capi);
             int next = i, made = done + filled;
-            capi.Event.RegisterCallback(_ => RunStep(planned, steps, next, made), StepDelayMs);
+            AutoFill.AfterServerCraft(capi, r, () => RunStep(planned, steps, next, made));
         }
 
         private void Finish(string error)

@@ -42,5 +42,6 @@ Run before every public release. Tick each line in-game; note failures with the 
 - [ ] Plan: shopping list appears top left, counts go up as you pick items, "craft n" for missing intermediates; Plan again closes it.
 - [ ] Plan for a bookshelf with 1 board, logs and a saw: "1/7 Board (craft 6)" and "1/1 log", no saw, saw blade or stick. Plan for a papyrus hand basket: only "0/10 Papyrus", no knife, no hand basket.
 - [ ] Plan window: -1 / +1 change the count (Shift: 10, never below 1) and the list follows. Craft with logs and a saw in the inventory: boards are crafted first, then the bookshelves land in the inventory, chat says "Crafted ..."; the saw stays in the grid. With a missing ingredient it stops with "Crafting stopped at ...". Closing the inventory mid-way stops it. Clicking an item in the plan opens its recipes and never puts it on the cursor. Also on a server with and without JEI.
+- [ ] Craft with an almost full inventory: it crafts what fits, then stops with "no room in your inventory"; nothing lands on the ground. In singleplayer the steps follow each other without a noticeable pause.
 - [ ] Backspace goes back; typing in the Crafts box does not.
 - [ ] + / All still fill the grid; Shift-click + fills the maximum.

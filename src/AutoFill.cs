@@ -202,6 +202,63 @@ namespace JeiForVS
             else if (packet != null) capi.Network.SendPacketClient(packet);
         }
 
+        /// <summary>
+        /// How many of the given crafts' output the hotbar and backpack can take now (into empty slots that accept it, or onto
+        /// stacks of the same item). A shift-click on the output drops what doesn't fit, on a server for anyone to pick up.
+        /// Open containers aren't counted, so this errs on the safe side.
+        /// </summary>
+        public static int CraftsThatFit(ICoreClientAPI capi, ItemStack output, int crafts)
+        {
+            int per = Math.Max(1, output.StackSize), want = per * crafts, room = 0;
+            int max = output.Collectible.MaxStackSize;
+            var probe = new DummySlot(output);
+            foreach (ItemSlot slot in Sources.Gather(capi, 0, fresh: true).Player)
+            {
+                if (slot.Empty) { if (slot.CanHold(probe)) room += Math.Min(max, slot.MaxSlotStackSize); }
+                else if (slot.Itemstack.Equals(capi.World, output, GlobalConstants.IgnoredStackAttributes)) room += Math.Max(0, Math.Min(max, slot.MaxSlotStackSize) - slot.StackSize);
+                if (room >= want) return crafts;
+            }
+            return room / per;
+        }
+
+        /// <summary>
+        /// Calls done once the server's answer to the craft just sent (TakeOutput) is in, so the next step sees what the server
+        /// really made: crafting-grid updates from the server (they fire SlotModified; the client's own guess fired its events
+        /// during TakeOutput, before this listens), then 200 ms without more of them (the server may answer the clearing, the
+        /// filling and the craft in separate ticks, ~33 ms apart), with the recipe's consumed cells empty. Gives up after maxMs,
+        /// e.g. when the server crafted less.
+        /// </summary>
+        public static void AfterServerCraft(ICoreClientAPI capi, RecipeEntry e, Action done, int maxMs = 5000)
+        {
+            var grid = capi.World.Player.InventoryManager.GetOwnInventory(GlobalConstants.craftingInvClassName) as InventoryBase;
+            if (grid == null) { capi.Event.RegisterCallback(_ => done(), 500); return; }
+            bool heard = false;
+            long start = capi.ElapsedMilliseconds, last = start, tick = 0;
+            void OnSlot(int slotId) { heard = true; last = capi.ElapsedMilliseconds; }
+            grid.SlotModified += OnSlot;
+            tick = capi.Event.RegisterGameTickListener(_ =>
+            {
+                long now = capi.ElapsedMilliseconds;
+                bool settled = heard && now - last >= 200 && ConsumedCellsEmpty(e, grid);
+                if (!settled && now - start < maxMs) return;
+                capi.Event.UnregisterGameTickListener(tick);
+                grid.SlotModified -= OnSlot;
+                done();
+            }, 50);
+        }
+
+        private static bool ConsumedCellsEmpty(RecipeEntry e, IInventory grid)
+        {
+            int w = e.Grid.Width;
+            for (int cell = 0; cell < e.Inputs.Length; cell++)
+            {
+                Ing ing = e.Inputs[cell];
+                if (ing?.Cri == null || ing.IsTool) continue;
+                if (!grid[(cell / w) * GridSize + cell % w].Empty) return false;
+            }
+            return true;
+        }
+
         private static string FillInner(ICoreClientAPI capi, JeiSystem jei, RecipeEntry e, int count, bool max, bool topUp, out int filled)
         {
             filled = 0;

@@ -4,7 +4,7 @@
   "name": "JEI for VS",
   "description": "Item list and recipe viewer for Vintage Story, inspired by Minecraft's Just Enough Items (not affiliated with JEI or its authors). Opens next to the inventory: search, variant groups (every wood, metal or colour of an item in one slot, click to open), bookmarks, recent items, recipes (R) and uses (U) for crafting, cooking, smithing, drops and more, hover previews, a craftable-now filter that counts nearby storage, one-click crafting grid fill, a crafting planner with a Craft button, and cheat mode for players with the give privilege. Fast to load even in big modpacks. H keeps the vanilla handbook unless you switch it in the settings. Client-only; install it on the server too to fill the grid from nearby chests.",
   "authors": ["Alex"],
-  "version": "1.0.13",
+  "version": "1.0.14",
   "dependencies": {
     "game": "1.22.7"
   },
