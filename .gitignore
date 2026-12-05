@@ -8,7 +8,9 @@ obj/
 # Vintage Story game DLLs are proprietary; copy them locally (see README)
 refs/
 
-# Personal notes and screenshots
+# Personal notes and screenshots, development-only files
+TESTING.md
+tools/
 JEI for VS.txt
 NEI for VS.txt
 Pictures/

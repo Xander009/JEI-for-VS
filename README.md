@@ -99,7 +99,7 @@ Recipe lists a mod keeps in its mod system (`List<T>` or `RecipeRegistryGeneric<
 
 ## Translations
 
-Text lives in `assets/jeiforvs/lang/en.json`. Copy it to your language (`de.json`, `ru.json`, ...) and translate the values; keep the keys and the `{0}` placeholders. Developers: after changing text in the code, run `python tools/gen_lang.py`.
+Text lives in `assets/jeiforvs/lang/en.json`. Copy it to your language (`de.json`, `ru.json`, ...) and translate the values; keep the keys and the `{0}` placeholders.
 
 ## Limits
 
