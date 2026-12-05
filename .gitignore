@@ -8,8 +8,10 @@ obj/
 # Vintage Story game DLLs are proprietary; copy them locally (see README)
 refs/
 
-# Personal notes
+# Personal notes and screenshots
 JEI for VS.txt
+NEI for VS.txt
+Pictures/
 CLAUDE.md
 
 # Packed mod (copy of the one installed to the Mods folder)

@@ -5,11 +5,15 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Config;
 using Vintagestory.API.Datastructures;
 using Vintagestory.API.Util;
 
 namespace JeiForVS
 {
+    /// <summary>A list slot: a plain item, a variant group (closed or open), or one variant of an open group.</summary>
+    public enum VariantSlot { Item, Closed, Open, Member }
+
     /// <summary>
     /// Every displayable stack plus pre-lowercased search keys. Built once at world load, so
     /// opening the list and typing never touches GetName() or the collectible registry.
@@ -56,15 +60,35 @@ namespace JeiForVS
             ItemStack[] source = ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallstacks") ?? BuildStacks(capi);
 
             long tSource = sw.ElapsedMilliseconds;
-            // Alphabetical by display name, item code as tie-breaker. Sorted into a new array: the source is the handbook's shared cache.
-            var sorted = source
-                .Select((s, at) => (stack: s, name: SafeName(s), at))
-                .OrderBy(p => p.name, StringComparer.CurrentCultureIgnoreCase)
-                .ThenBy(p => p.stack.Collectible?.Code?.ToString(), StringComparer.Ordinal)
+            string[] srcKeys = source.Select(KeyOf).ToArray();
+            long tKeys = sw.ElapsedMilliseconds;
+
+            // Names from the last load when nothing that changes them changed, else from the game (then saved for next time).
+            string signature = NameCache.Signature(capi);
+            Dictionary<string, string> known = NameCache.Load(signature);
+            var srcNames = new string[source.Length];
+            int asked = 0;
+            for (int i = 0; i < source.Length; i++)
+            {
+                if (srcKeys[i] != null && known != null && known.TryGetValue(srcKeys[i], out string cachedName)) srcNames[i] = cachedName;
+                else { srcNames[i] = SafeName(source[i]); asked++; }
+            }
+            if (asked > 0)
+            {
+                var save = new Dictionary<string, string>();
+                for (int i = 0; i < source.Length; i++) if (srcKeys[i] != null) save[srcKeys[i]] = srcNames[i];
+                NameCache.Save(signature, save);
+            }
+            long tNames = sw.ElapsedMilliseconds;
+
+            // Alphabetical by display name, item code as tie-breaker.
+            int[] order = Enumerable.Range(0, source.Length)
+                .OrderBy(i => srcNames[i], StringComparer.CurrentCultureIgnoreCase)
+                .ThenBy(i => source[i].Collectible?.Code?.ToString(), StringComparer.Ordinal)
                 .ToArray();
-            // Own copies at stack size 1: the list shows no stack counts, and the handbook cache stays untouched.
-            Stacks = sorted.Select(p => { ItemStack c = p.stack.Clone(); c.StackSize = 1; return c; }).ToArray();
-            gameOrder = sorted.Select(p => p.at).ToArray();
+            // Own copies at stack size 1, in a new array: the list shows no stack counts, and the handbook cache stays untouched.
+            Stacks = order.Select(i => { ItemStack c = source[i].Clone(); c.StackSize = 1; return c; }).ToArray();
+            gameOrder = order;
             long tSort = sw.ElapsedMilliseconds;
 
             var modNames = new Dictionary<string, string>();
@@ -82,19 +106,21 @@ namespace JeiForVS
             {
                 ItemStack s = Stacks[i];
                 AssetLocation code = s.Collectible?.Code;
-                names[i] = sorted[i].name.ToLowerInvariant();
+                names[i] = srcNames[order[i]].ToLowerInvariant();
                 codes[i] = (code?.Path ?? "").ToLowerInvariant();
                 string domain = code?.Domain ?? "game";
                 Domains[i] = domain;
                 mods[i] = domain + " " + (modNames.TryGetValue(domain, out string n) ? n.ToLowerInvariant() : "");
-                byKey.TryAdd(KeyOf(s), i);
+                if (srcKeys[order[i]] is string key) byKey.TryAdd(key, i);
                 if (code != null) byCode.TryAdd(code.ToString(), i);
                 domainsSeen.Add(domain);
             }
 
-            long tKeys = sw.ElapsedMilliseconds;
+            long tLists = sw.ElapsedMilliseconds;
             BuildGroups();
-            Timing = $"stacks {tSource} ms ({(cached ? "handbook cache" : "built")}), names + sort {tSort - tSource} ms, keys {tKeys - tSort} ms, groups {sw.ElapsedMilliseconds - tKeys} ms";
+            Timing = $"stacks {tSource} ms ({(cached ? "handbook cache" : "built")}), keys {tKeys - tSource} ms, "
+                + $"names {tNames - tKeys} ms ({(asked == 0 ? "all from cache" : $"{asked} asked")}), sort {tSort - tNames} ms, "
+                + $"lists {tLists - tSort} ms, groups {sw.ElapsedMilliseconds - tLists} ms";
 
             foreach (string d in domainsSeen)
             {
@@ -117,6 +143,55 @@ namespace JeiForVS
             return list.ToArray();
         }
 
+        /// <summary>
+        /// Display names from the last load, kept in VintagestoryData/Cache. Asking the game for 29000 names was the slowest part
+        /// of indexing: thousands of technical blocks (water flow states, multiblock parts) have no name, and each such lookup
+        /// tests every wildcard and regex translation key and writes a log line. Used only while the game version, language,
+        /// number of translations and every mod's version are the same; anything else asks the game again.
+        /// </summary>
+        private static class NameCache
+        {
+            private class Data
+            {
+                public string Signature;
+                public Dictionary<string, string> Names;
+            }
+
+            private static string FilePath => System.IO.Path.Combine(GamePaths.Cache, "jeiforvs-names.json");
+
+            public static string Signature(ICoreClientAPI capi)
+            {
+                var sb = new StringBuilder().Append(GameVersion.OverallVersion).Append('|').Append(Lang.CurrentLocale).Append('|');
+                try { sb.Append(Lang.GetAllEntries().Count); } catch { }
+                foreach (Mod m in capi.ModLoader.Mods.Where(m => m?.Info != null).OrderBy(m => m.Info.ModID, StringComparer.Ordinal))
+                    sb.Append('|').Append(m.Info.ModID).Append('@').Append(m.Info.Version);
+                return sb.ToString();
+            }
+
+            public static Dictionary<string, string> Load(string signature)
+            {
+                try
+                {
+                    if (!System.IO.File.Exists(FilePath)) return null;
+                    Data d = Newtonsoft.Json.JsonConvert.DeserializeObject<Data>(System.IO.File.ReadAllText(FilePath));
+                    return d?.Signature == signature ? d.Names : null;
+                }
+                catch { return null; } // unreadable: ask the game, then overwrite
+            }
+
+            public static void Save(string signature, Dictionary<string, string> names)
+            {
+                try
+                {
+                    string tmp = FilePath + ".tmp";
+                    System.IO.Directory.CreateDirectory(GamePaths.Cache);
+                    System.IO.File.WriteAllText(tmp, Newtonsoft.Json.JsonConvert.SerializeObject(new Data { Signature = signature, Names = names }));
+                    System.IO.File.Move(tmp, FilePath, true); // whole file or nothing, never half written
+                }
+                catch { } // no cache: next load asks the game again
+            }
+        }
+
         /// <summary>Precomputes which stacks have a recipe, so the "has recipe" filter is one array lookup.</summary>
         public void AttachRecipes(System.Func<ItemStack, bool> has)
         {
@@ -126,9 +201,11 @@ namespace JeiForVS
         }
 
         /// <summary>
-        /// Stacks join one group when they share the code family (mod + item/block + first code part; only for stacks
-        /// without attributes) and the last name word ("red carpet", "blue carpet"), the code family and a name differing
-        /// in one word only (stacks with attributes, e.g. wood types), or the exact display name.
+        /// Stacks join one group when they share the code family (item/block + first code part, any mod; only for stacks
+        /// without attributes) and the last name word ("red carpet", "blue carpet"), the code family and the name with
+        /// materials blanked out ("tin bronze pickaxe head" = "copper pickaxe head"), the code family and a name differing
+        /// in one word only (stacks with attributes, e.g. wood types), the exact display name, or the same block with
+        /// attributes differing only in material.
         /// Linked keys chain, so every key must be narrow: a broader one merged all clothing into one group.
         /// </summary>
         private void BuildGroups()
@@ -147,29 +224,47 @@ namespace JeiForVS
                 if (a != b) parent[Math.Max(a, b)] = Math.Min(a, b);
             }
 
+            IEnumerable<KeyValuePair<string, string>> lang;
+            try { lang = Lang.GetAllEntries(); } catch { lang = Array.Empty<KeyValuePair<string, string>>(); }
+            var (phrases, materialCodes) = Materials(lang);
+
             for (int i = 0; i < n; i++)
             {
                 string path = codes[i];
                 int dash = path.IndexOf('-');
-                string family = Domains[i] + ":" + (Stacks[i].Class == EnumItemClass.Block ? "b:" : "i:") + (dash > 0 ? path.Substring(0, dash) : path);
+                // Without the mod: titaniumtools:pickaxehead-titanium joins the game's pickaxe heads.
+                string family = (Stacks[i].Class == EnumItemClass.Block ? "b:" : "i:") + (dash > 0 ? path.Substring(0, dash) : path);
                 // Attribute variants of one block (every clutter piece is game:clutter) are distinct items unless their names differ in one word only.
                 // A code family alone is too broad (every clothes-* item), so it also needs the same last name word: pants with pants.
                 string[] words = names[i].Split(' ', StringSplitOptions.RemoveEmptyEntries);
                 if (words.Length == 0) continue;
-                if (Stacks[i].Attributes == null || Stacks[i].Attributes.Count == 0) Link("c:" + family + ">" + words[^1], i);
+                string baseName = WithoutParen(names[i]);
+                string norm = Norm(names[i], phrases), baseNorm = Norm(baseName, phrases);
+                if (Stacks[i].Attributes == null || Stacks[i].Attributes.Count == 0)
+                {
+                    // "Falda (fasteners)" joins the other fasteners, but "(titanium)" would join a titanium helmet to titanium leg armor.
+                    if (!norm.EndsWith("( " + Mat + " )", StringComparison.Ordinal)) Link("c:" + family + ">" + words[^1], i);
+                    // Last word of the name without "(...)" and materials: "Board (Oak)" -> board, "Granite" -> any rock.
+                    string[] baseWords = baseNorm.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (baseWords.Length > 0) Link("c:" + family + ">" + baseWords[^1], i);
+                }
                 else
                 {
                     // Material attributes ("Egg shelf (oak)", "Oak egg shelf"): names differing in exactly one word are variants.
+                    // Raw words on purpose: with materials blanked, every two-word "<metal> <thing>" clutter piece would chain together.
                     for (int w = 0; w < words.Length && words.Length > 1; w++)
-                        Link("a:" + family + ":" + w + ":" + string.Join(" ", words.Take(w)) + "\u0001" + string.Join(" ", words.Skip(w + 1)), i);
+                        Link("a:" + Domains[i] + ":" + family + ":" + w + ":" + string.Join(" ", words.Take(w)) + "\u0001" + string.Join(" ", words.Skip(w + 1)), i);
                 }
+                // Materials of several words ("bald cypress", "tin bronze") and mods' own metals; only within the code family,
+                // since across families a wood name is also a food ("walnut bar" would join "lead solder bar").
+                Link("v:" + family + ">" + norm, i);
+                Link("v:" + family + ">" + baseNorm, i);
                 Link("n:" + names[i], i);
-                // Same block, attributes differing only in material (Food Shelves: one eggshelf block, wood stored as an attribute).
-                // Keys like "type" stay: every clutter piece is game:clutter with its own "type".
-                if (Stacks[i].Attributes is TreeAttribute ta && ta.Count > 0) Link("m:" + KeyOf(Stacks[i]).Split('|')[0] + "|" + WithoutMaterials(ta), i);
-                // "Egg shelf (bald cypress)" joins "Egg shelf": materials can be several words, so the one-word rule misses them.
-                int paren = names[i].LastIndexOf(" (", StringComparison.Ordinal);
-                if (paren > 0 && names[i].EndsWith(")")) Link("n:" + names[i].Substring(0, paren), i);
+                // Same block, attributes differing only in material (Food Shelves: one eggshelf block, wood stored as an attribute;
+                // vanilla crates: type "wood-oak"). Keys like "type" stay: every clutter piece is game:clutter with its own "type".
+                if (Stacks[i].Attributes is TreeAttribute ta && ta.Count > 0) Link("m:" + KeyOf(Stacks[i]).Split('|')[0] + "|" + WithoutMaterials(ta, materialCodes), i);
+                // "Egg shelf (bald cypress)" joins "Egg shelf".
+                if (baseName != names[i]) Link("n:" + baseName, i);
             }
 
             groupOf = new int[n];
@@ -218,19 +313,145 @@ namespace JeiForVS
         private static readonly HashSet<string> MaterialKeys = new(StringComparer.OrdinalIgnoreCase)
             { "wood", "woodtype", "material", "materials", "metal", "rock", "stone", "color", "colour" };
 
-        private static string WithoutMaterials(TreeAttribute ta)
+        /// <summary>Attributes without material keys, material codes in values blanked: crate type "wood-oak" = "wood-birch".</summary>
+        private static string WithoutMaterials(TreeAttribute ta, Regex materialCodes)
         {
             var copy = (TreeAttribute)ta.Clone();
             foreach (string k in ta.Keys) if (MaterialKeys.Contains(k)) copy.RemoveAttribute(k);
-            try { return copy.ToJsonToken(); } catch { return null; }
+            string json;
+            try { json = copy.ToJsonToken(); } catch { return null; }
+            return materialCodes?.Replace(json, Mat) ?? json;
         }
 
-        /// <summary>Writes every stack with its variant group, code, name and attributes (for the .jeidump command).</summary>
+        /// <summary>Stands for one material in a name or attribute value, so variants compare equal.</summary>
+        private const string Mat = "\u0002";
+
+        /// <summary>
+        /// The game's own material names: lang entries material-* (metals, woods) and rock-*, mods' included
+        /// (game:material-hadfieldsteel). Returns the lowercase names by first word, longest first, and a regex for their codes.
+        /// </summary>
+        private static (Dictionary<string, List<string[]>> phrases, Regex codes) Materials(IEnumerable<KeyValuePair<string, string>> lang)
+        {
+            var phrases = new Dictionary<string, List<string[]>>();
+            var codeSet = new HashSet<string>();
+            foreach (var (key, value) in lang)
+            {
+                if (key == null || string.IsNullOrWhiteSpace(value)) continue;
+                string k = key.Substring(key.IndexOf(':') + 1);
+                string code = k.StartsWith("material-", StringComparison.Ordinal) ? k.Substring(9) : k.StartsWith("rock-", StringComparison.Ordinal) ? k.Substring(5) : null;
+                if (code == null) continue;
+                if (code.Length >= 3 && code.All(char.IsLetterOrDigit)) codeSet.Add(code);
+                string[] words = Words(value.ToLowerInvariant());
+                if (words.Length == 0) continue;
+                if (!phrases.TryGetValue(words[0], out List<string[]> list)) phrases[words[0]] = list = new List<string[]>();
+                if (!list.Any(p => p.SequenceEqual(words))) list.Add(words);
+            }
+            foreach (List<string[]> list in phrases.Values) list.Sort((a, b) => b.Length.CompareTo(a.Length));
+            Regex codes = codeSet.Count == 0 ? null
+                : new Regex("(?<![a-z0-9])(?:" + string.Join("|", codeSet.OrderByDescending(c => c.Length).Select(Regex.Escape)) + ")(?![a-z0-9])", RegexOptions.CultureInvariant);
+            return (phrases, codes);
+        }
+
+        /// <summary>Words of a lowercase name, brackets and commas as words of their own: "egg shelf (oak)" -> egg, shelf, (, oak, ).</summary>
+        private static string[] Words(string s) => s.Replace("(", " ( ").Replace(")", " ) ").Replace(",", " , ").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+        /// <summary>The name with every material phrase replaced by one placeholder: "very aged oak planks" -> "\u0002 planks".</summary>
+        private static string Norm(string name, Dictionary<string, List<string[]>> phrases)
+        {
+            string[] w = Words(name);
+            var sb = new StringBuilder();
+            bool lastWasMaterial = false;
+            for (int k = 0; k < w.Length;)
+            {
+                int len = 0;
+                if (phrases.TryGetValue(w[k], out List<string[]> candidates))
+                    foreach (string[] p in candidates)
+                    {
+                        if (k + p.Length > w.Length) continue;
+                        bool same = true;
+                        for (int j = 1; j < p.Length && same; j++) same = w[k + j] == p[j];
+                        if (same) { len = p.Length; break; }
+                    }
+                if (len > 0 && lastWasMaterial) { k += len; continue; } // "aged oak": one material
+                if (sb.Length > 0) sb.Append(' ');
+                sb.Append(len > 0 ? Mat : w[k]);
+                lastWasMaterial = len > 0;
+                k += Math.Max(len, 1);
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>"egg shelf (bald cypress)" -> "egg shelf"; other names unchanged.</summary>
+        private static string WithoutParen(string name)
+        {
+            int paren = name.LastIndexOf(" (", StringComparison.Ordinal);
+            return paren > 0 && name.EndsWith(")") ? name.Substring(0, paren) : name;
+        }
+
+        public int GroupOf(int i) => groupOf[i];
+
+        /// <summary>
+        /// List slots for sorted hits: one per variant group, at the group's first hit. A group with two or more hits is
+        /// Closed, or Open and followed by all its hits as Members; a group with one hit is a plain Item.
+        /// </summary>
+        public static List<(int index, VariantSlot kind)> Collapse(List<int> hits, System.Func<int, int> groupOf, ISet<int> open)
+        {
+            var byGroup = new Dictionary<int, List<int>>();
+            foreach (int i in hits)
+            {
+                if (!byGroup.TryGetValue(groupOf(i), out List<int> m)) byGroup[groupOf(i)] = m = new List<int>();
+                m.Add(i);
+            }
+            var result = new List<(int, VariantSlot)>();
+            foreach (int i in hits)
+            {
+                int g = groupOf(i);
+                List<int> m = byGroup[g];
+                if (m[0] != i) continue;
+                if (m.Count == 1) { result.Add((i, VariantSlot.Item)); continue; }
+                bool isOpen = open.Contains(g);
+                result.Add((i, isOpen ? VariantSlot.Open : VariantSlot.Closed));
+                if (isOpen) foreach (int j in m) result.Add((j, VariantSlot.Member));
+            }
+            return result;
+        }
+
+        /// <summary>Checks name blanking and slot collapsing on fixed data. Null when fine, else what failed.</summary>
+        public static string GroupingSelfCheck()
+        {
+            var (phrases, codes) = Materials(new Dictionary<string, string>
+            {
+                ["game:material-copper"] = "Copper", ["game:material-tinbronze"] = "Tin bronze", ["game:material-tin"] = "Tin",
+                ["game:material-aged"] = "Aged", ["game:material-veryaged"] = "Very aged", ["game:material-oak"] = "Oak",
+                ["game:material-baldcypress"] = "Bald cypress", ["game:rock-granite"] = "Granite", ["game:item-axe"] = "Axe"
+            });
+            (string name, string want)[] names =
+            {
+                ("tin bronze pickaxe head", Mat + " pickaxe head"), ("copper pickaxe head", Mat + " pickaxe head"),
+                ("tin can", Mat + " can"), ("very aged oak planks", Mat + " planks"), ("aged oak planks", Mat + " planks"),
+                ("egg shelf (bald cypress)", "egg shelf ( " + Mat + " )"), ("coppery axe", "coppery axe"), ("granite", Mat), ("axe", "axe")
+            };
+            foreach (var (name, want) in names)
+                if (Norm(name, phrases) != want) return $"Norm(\"{name}\") = \"{Norm(name, phrases)}\"";
+            string attrs = codes?.Replace("{ type: \"wood-baldcypress\", lidState: \"closed\", oakum: \"oak\" }", Mat);
+            if (attrs != "{ type: \"wood-" + Mat + "\", lidState: \"closed\", oakum: \"" + Mat + "\" }") return "attribute codes: " + attrs;
+
+            // Groups: 0 = {10, 11, 12}, 1 = {20}. Hits sorted 11, 20, 10, 12.
+            System.Func<int, int> g = i => i / 10 - 1;
+            var hits = new List<int> { 11, 20, 10, 12 };
+            string closed = string.Join(",", Collapse(hits, g, new HashSet<int>()));
+            if (closed != "(11, Closed),(20, Item)") return "closed: " + closed;
+            string open = string.Join(",", Collapse(hits, g, new HashSet<int> { 0 }));
+            if (open != "(11, Open),(11, Member),(10, Member),(12, Member),(20, Item)") return "open: " + open;
+            return null;
+        }
+
+        /// <summary>Writes every stack with its variant group, group size, code, name and attributes (for the .jeidump command).</summary>
         public void Dump(string path)
         {
-            var sb = new StringBuilder("index\tgroup\tkey\tname\n");
+            var sb = new StringBuilder("index\tgroup\tsize\tkey\tname\n");
             for (int i = 0; i < Stacks.Length; i++)
-                sb.Append(i).Append('\t').Append(groupOf[i]).Append('\t').Append(KeyOf(Stacks[i])).Append('\t').Append(names[i]).Append('\n');
+                sb.Append(i).Append('\t').Append(groupOf[i]).Append('\t').Append(groups[groupOf[i]].Length).Append('\t').Append(KeyOf(Stacks[i])).Append('\t').Append(names[i]).Append('\n');
             System.IO.File.WriteAllText(path, sb.ToString());
         }
 
@@ -241,15 +462,6 @@ namespace JeiForVS
         {
             int i = IndexOf(s);
             if (i >= 0 && hasRecipe != null) hasRecipe[i] = true;
-        }
-
-        /// <summary>Keeps the first hit of each variant group, so a group takes one slot showing the variant that matched.</summary>
-        public List<int> CollapseVariants(List<int> hits)
-        {
-            var seen = new HashSet<int>();
-            var result = new List<int>();
-            foreach (int i in hits) if (seen.Add(groupOf[i])) result.Add(i);
-            return result;
         }
 
         /// <summary>

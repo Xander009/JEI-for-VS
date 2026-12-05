@@ -8,7 +8,35 @@ namespace JeiForVS
     /// </summary>
     public static class L
     {
-        public static string T(string english) => Lang.GetIfExists("jeiforvs:" + Key(english)) ?? english;
+        private static readonly System.Collections.Generic.Dictionary<string, string> translated = new();
+        private static string translatedLocale;
+
+        /// <summary>Cached per language: list and recipe indexing ask for the same few texts tens of thousands of times.</summary>
+        public static string T(string english)
+        {
+            if (translatedLocale != Lang.CurrentLocale) { translated.Clear(); translatedLocale = Lang.CurrentLocale; }
+            if (translated.TryGetValue(english, out string t)) return t;
+            return translated[english] = Exact("jeiforvs:" + Key(english)) ?? english;
+        }
+
+        /// <summary>
+        /// The exact translation of a key, unformatted: the current language's, else the default language's. Lang.GetIfExists
+        /// also returns exact entries only, but on a miss first tests the key against every wildcard and regex key (thousands
+        /// in a big pack), and it formats the text without arguments: each JEI pattern with a {0} threw inside the game and
+        /// logged an error and a warning (36000 per load in a big pack, most of the old load time).
+        /// </summary>
+        public static string Exact(string key)
+        {
+            if (key.IndexOf(':') < 0) key = "game:" + key; // as Lang does
+            return Raw(Lang.CurrentLocale, key) ?? (Lang.DefaultLocale != Lang.CurrentLocale ? Raw(Lang.DefaultLocale, key) : null);
+        }
+
+        private static string Raw(string locale, string key)
+        {
+            if (locale == null || !Lang.AvailableLanguages.TryGetValue(locale, out ITranslationService service)) return null;
+            try { return service.GetAllEntries()?.TryGetValue(key, out string text) == true ? text : null; }
+            catch { return null; }
+        }
 
         /// <summary>Like string.Format, with {0}.. placeholders, on the translated pattern.</summary>
         public static string F(string english, params object[] args)

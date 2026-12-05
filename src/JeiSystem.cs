@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Diagnostics;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
@@ -107,6 +108,10 @@ namespace JeiForVS
             if (spaceError != null) Mod.Logger.Warning("Dialog placement self-check failed ({0}); dialogs may still cover the item list.", spaceError);
             string alloyError = RecipeIndex.AlloySelfCheck();
             if (alloyError != null) Mod.Logger.Warning("Alloy calculator self-check failed ({0}); nugget counts may be wrong.", alloyError);
+            string groupError = ItemIndex.GroupingSelfCheck();
+            if (groupError != null) Mod.Logger.Warning("Variant grouping self-check failed ({0}); variants may be grouped wrongly.", groupError);
+            string planError = Planner.SelfCheck();
+            if (planError != null) Mod.Logger.Warning("Planner self-check failed ({0}); Plan lists may be wrong.", planError);
 
             // Debug: lists every stack with its variant group, to find items the grouping misses.
             api.ChatCommands.Create("jeidump").WithDescription(L.T("JEI: write all items and their variant groups to jeidump.txt"))
@@ -152,9 +157,10 @@ namespace JeiForVS
             Items = new ItemIndex(capi);
             long itemsMs = sw.ElapsedMilliseconds;
             Recipes = new RecipeIndex(capi, Items);
+            long recipesMs = sw.ElapsedMilliseconds;
             Items.AttachRecipes(Recipes.HasRecipe);
-            Mod.Logger.Notification("Indexed {0} stacks in {1} ms ({2}) and {3} recipes in {4} ms",
-                Items.Stacks.Length, itemsMs, Items.Timing, Recipes.Count, sw.ElapsedMilliseconds - itemsMs);
+            Mod.Logger.Notification("Indexed {0} stacks in {1} ms ({2}) and {3} recipes in {4} ms ({5}; has-recipe flags {6} ms)",
+                Items.Stacks.Length, itemsMs, Items.Timing, Recipes.Count, sw.ElapsedMilliseconds - itemsMs, Recipes.Timing, sw.ElapsedMilliseconds - recipesMs);
 
             try { Indexed?.Invoke(this); }
             catch (System.Exception ex) { Mod.Logger.Warning("A mod's JEI Indexed handler failed: {0}", ex); }
@@ -210,6 +216,9 @@ namespace JeiForVS
         {
             if (inventoryDialog != null && !inventoryDialog.IsOpened()) inventoryDialog.TryOpen();
         }
+
+        /// <summary>False once the player closed the inventory (and with it the crafting grid). True if it was never found.</summary>
+        public bool InventoryOpen => inventoryDialog?.IsOpened() != false;
 
         private bool ToggleWithInventory()
         {
@@ -323,36 +332,49 @@ namespace JeiForVS
 
         // ---- Hidden items and Find -----------------------------------------------------------------
 
-        public void ToggleHidden(ItemStack stack)
+        /// <summary>Hides the stacks (several: a whole variant group), or shows them again when all are hidden already.</summary>
+        public void ToggleHidden(params ItemStack[] stacks)
         {
-            string key = ItemIndex.KeyOf(stack);
-            if (key == null) return;
-            bool hide = !Config.Hidden.Remove(key);
-            if (hide) Config.Hidden.Add(key);
+            var keys = stacks.Select(ItemIndex.KeyOf).Where(k => k != null).Distinct().ToList();
+            if (keys.Count == 0) return;
+            bool hide = !keys.All(Config.Hidden.Contains);
+            foreach (string key in keys)
+            {
+                Config.Hidden.Remove(key);
+                if (hide) Config.Hidden.Add(key);
+            }
             SaveConfig();
-            capi.ShowChatMessage(L.F("[JEI] {0}: {1}", (hide ? "Hidden" : "Shown again"), ItemIndex.SafeName(stack)) + (hide ? " (Ctrl+Shift+click it in Recent, or .jeiunhide, to show it again)" : ""));
+            string what = NameOf(stacks);
+            capi.ShowChatMessage(L.F("[JEI] {0}: {1}", (hide ? "Hidden" : "Shown again"), what)
+                + (!hide ? "" : keys.Count > 1 ? " (.jeiunhide shows them again)" : " (Ctrl+Shift+click it in Recent, or .jeiunhide, to show it again)"));
         }
+
+        /// <summary>"Copper pickaxe head", or "Copper pickaxe head and 15 variants" for a group.</summary>
+        private static string NameOf(ItemStack[] stacks) =>
+            ItemIndex.SafeName(stacks[0]) + (stacks.Length > 1 ? L.F(" and {0} variants", stacks.Length - 1) : "");
 
         private const int HighlightSlot = 5317; // own highlight slot id, so other mods' highlights stay
 
-        /// <summary>Highlights nearby containers that hold the item (Ctrl+click), for 15 seconds.</summary>
-        public void Find(ItemStack stack)
+        /// <summary>Highlights nearby containers that hold the item, or any of several (a variant group), for 15 seconds (Ctrl+click).</summary>
+        public void Find(params ItemStack[] stacks)
         {
-            if (stack?.Collectible == null) return;
+            stacks = stacks.Where(s => s?.Collectible != null).ToArray();
+            if (stacks.Length == 0) return;
             if (Config.StorageRadius <= 0) { capi.ShowChatMessage(L.T("[JEI] Find needs StorageRadius above 0 in the config.")); return; }
+            var wanted = new HashSet<CollectibleObject>(stacks.Select(s => s.Collectible));
             Sources src = Sources.Gather(capi, Config.StorageRadius, fresh: true);
             var found = new List<BlockPos>();
             foreach (var (pos, inv) in src.NearbyContainers)
                 foreach (ItemSlot slot in inv)
-                    if (slot?.Itemstack?.Collectible == stack.Collectible) { found.Add(pos.Copy()); break; }
+                    if (slot?.Itemstack?.Collectible != null && wanted.Contains(slot.Itemstack.Collectible)) { found.Add(pos.Copy()); break; }
             IPlayer player = capi.World.Player;
             capi.World.HighlightBlocks(player, HighlightSlot, found, EnumHighlightBlocksMode.Absolute, EnumHighlightShape.Arbitrary);
             if (found.Count == 0)
             {
-                capi.ShowChatMessage(L.F("[JEI] No {0} in containers within {1} blocks", ItemIndex.SafeName(stack), Config.StorageRadius) + (capi.IsSinglePlayer ? "." : " that you opened this session."));
+                capi.ShowChatMessage(L.F("[JEI] No {0} in containers within {1} blocks", NameOf(stacks), Config.StorageRadius) + (capi.IsSinglePlayer ? "." : " that you opened this session."));
                 return;
             }
-            capi.ShowChatMessage(L.F("[JEI] {0}: {1} container(s) highlighted.", ItemIndex.SafeName(stack), found.Count));
+            capi.ShowChatMessage(L.F("[JEI] {0}: {1} container(s) highlighted.", NameOf(stacks), found.Count));
             capi.Event.RegisterCallback(_ => capi.World.HighlightBlocks(player, HighlightSlot, new List<BlockPos>()), 15000);
         }
 

@@ -163,6 +163,10 @@ namespace JeiForVS
 
         public int Count => all.Count;
 
+        /// <summary>Milliseconds of the slower indexing phases, for the load log.</summary>
+        public string Timing => string.Join(", ", timings);
+        private readonly List<string> timings = new();
+
         public RecipeIndex(ICoreClientAPI capi, ItemIndex items)
         {
             this.capi = capi;
@@ -208,8 +212,10 @@ namespace JeiForVS
 
         private void Safe(string what, Action a)
         {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             try { a(); }
             catch (Exception ex) { capi.Logger.Warning("[JEI for VS] Could not index {0} recipes: {1}", what, ex); }
+            if (sw.ElapsedMilliseconds >= 20) timings.Add($"{what} {sw.ElapsedMilliseconds} ms");
         }
 
         private void Add(RecipeEntry e)
@@ -235,7 +241,7 @@ namespace JeiForVS
                     if (cells[i] != null) ins[i] = new Ing(cells[i], Ing.NotConsumed(cells[i]) ? 1 : cells[i].Quantity);
                 }
 
-                string key = MergeKey(r, cells, output);
+                string key = ins.Any(i => i?.IsTool == true) ? MergeKey(r, cells, output) : null; // only tool recipes merge
                 if (key != null && merged.TryGetValue(key, out var candidates))
                 {
                     RecipeEntry same = candidates.Find(x => x.Output.Equals(capi.World, output, GlobalConstants.IgnoredStackAttributes)
@@ -484,7 +490,7 @@ namespace JeiForVS
                     ItemStack[] opts = ci?.ValidStacks?.Select(v => Resolved(v)).Where(x => x != null).GroupBy(x => x.Collectible).Select(g => g.First()).ToArray();
                     if (opts == null || opts.Length == 0) continue;
                     ins.Add(new Ing(opts, Math.Max(1, ci.MinQuantity)));
-                    parts.Add($"{Lang.GetIfExists("mealingredient-" + ci.Code) ?? ci.Code} {ci.MinQuantity}-{ci.MaxQuantity}");
+                    parts.Add($"{L.Exact("mealingredient-" + ci.Code) ?? ci.Code} {ci.MinQuantity}-{ci.MaxQuantity}");
                     for (int q = 0; q < ci.MinQuantity; q++) sample.Add(opts[0]);
                 }
                 if (ins.Count == 0) continue;
@@ -504,9 +510,12 @@ namespace JeiForVS
         private void AddBlockDrops()
         {
             IPlayer player = capi.World.Player;
+            var seen = new HashSet<Block>();
             foreach (ItemStack s in items.Stacks)
             {
-                if (s.Block == null) continue;
+                // Once per block: attribute variants share its drops (887 clutter pieces are one block), and a variant
+                // that drops itself is skipped below anyway.
+                if (s.Block == null || !seen.Add(s.Block)) continue;
                 BlockDropItemStack[] drops;
                 try { drops = s.Block.GetDropsForHandbook(s, player); } catch { continue; }
                 if (drops == null) continue;
@@ -627,7 +636,7 @@ namespace JeiForVS
                 CollectibleObject c = s.Collectible;
                 if (c?.Code == null || !seen.Add(c)) continue;
                 var parts = new List<string>();
-                string desc = Lang.GetIfExists($"{c.Code.Domain}:{(s.Class == EnumItemClass.Block ? "block" : "item")}desc-{c.Code.Path}");
+                string desc = L.Exact($"{c.Code.Domain}:{(s.Class == EnumItemClass.Block ? "block" : "item")}desc-{c.Code.Path}"); // most items have none
                 if (!string.IsNullOrWhiteSpace(desc)) parts.Add(desc);
                 JsonObject[] sections = null;
                 try { sections = c.Attributes?["handbook"]?["extraSections"]?.AsArray(); } catch { }
@@ -686,13 +695,20 @@ namespace JeiForVS
             return s;
         }
 
-        /// <summary>Same answer as RecipesFor(stack).Count > 0 without building lists; runs for every stack at load.</summary>
+        /// <summary>
+        /// Same answer as RecipesFor(stack) having a non-Info entry, without building lists; runs for every stack at load.
+        /// An output equal to the stack is also compatible with it, so the compatibility test alone decides.
+        /// </summary>
         public bool HasRecipe(ItemStack stack)
         {
             if (stack?.Collectible == null || !byOutput.TryGetValue(stack.Collectible, out var list)) return false;
-            foreach (RecipeEntry e in list) if (e.Category != "Info" && e.Output.Equals(capi.World, stack, GlobalConstants.IgnoredStackAttributes)) return true;
-            Dictionary<string, string> mine = AttrsOf(stack);
-            foreach (RecipeEntry e in list) if (e.Category != "Info" && Compatible(e, mine)) return true;
+            Dictionary<string, string> mine = null;
+            foreach (RecipeEntry e in list)
+            {
+                if (e.Category == "Info") continue;
+                if (e.OutputAttrs().Count == 0) return true; // nothing to contradict
+                if (Compatible(e, mine ??= AttrsOf(stack))) return true;
+            }
             return false;
         }
 

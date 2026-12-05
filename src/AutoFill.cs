@@ -167,10 +167,14 @@ namespace JeiForVS
 
         private static Puller pull; // set only during Fill
 
-        public static string Fill(ICoreClientAPI capi, JeiSystem jei, RecipeEntry e, int count, bool max)
+        public static string Fill(ICoreClientAPI capi, JeiSystem jei, RecipeEntry e, int count, bool max) => Fill(capi, jei, e, count, max, true, out _);
+
+        /// <param name="topUp">False: never add to a grid already laid out for this recipe; clear it and lay out count crafts (the plan's Craft).</param>
+        /// <param name="filled">Crafts this call laid out in the grid; 0 when it laid out none (and for top-ups).</param>
+        public static string Fill(ICoreClientAPI capi, JeiSystem jei, RecipeEntry e, int count, bool max, bool topUp, out int filled)
         {
             pull = null;
-            try { return FillInner(capi, jei, e, count, max); }
+            try { return FillInner(capi, jei, e, count, max, topUp, out filled); }
             finally
             {
                 if (pull?.Request.Moves.Count > 0) jei.SendPull(pull.Request);
@@ -178,8 +182,29 @@ namespace JeiForVS
             }
         }
 
-        private static string FillInner(ICoreClientAPI capi, JeiSystem jei, RecipeEntry e, int count, bool max)
+        /// <summary>
+        /// Takes the crafting grid's output like a shift-click: crafts everything the grid holds into the inventory.
+        /// The same packet as the click, so the server crafts from its own copy of the grid (also items it pulled from chests,
+        /// which the client doesn't show yet).
+        /// </summary>
+        public static void TakeOutput(ICoreClientAPI capi)
         {
+            IInventory grid = capi.World.Player.InventoryManager.GetOwnInventory(GlobalConstants.craftingInvClassName);
+            int output = GridSize * GridSize;
+            if (grid == null || grid.Count <= output) return;
+            var op = new ItemStackMoveOperation(capi.World, EnumMouseButton.Left, EnumModifierKey.SHIFT, EnumMergePriority.AutoMerge)
+            {
+                ActingPlayer = capi.World.Player,
+                RequestedQuantity = grid[output].StackSize
+            };
+            object packet = grid.ActivateSlot(output, grid[output], ref op);
+            if (packet is object[] packets) foreach (object p in packets) capi.Network.SendPacketClient(p);
+            else if (packet != null) capi.Network.SendPacketClient(packet);
+        }
+
+        private static string FillInner(ICoreClientAPI capi, JeiSystem jei, RecipeEntry e, int count, bool max, bool topUp, out int filled)
+        {
+            filled = 0;
             IClientPlayer player = capi.World.Player;
             if (e.Grid == null) return L.T("Only crafting grid recipes can be filled.");
             if (e.Grid.Width > GridSize || e.Grid.Height > GridSize) return L.T("Recipe is larger than the crafting grid.");
@@ -200,7 +225,7 @@ namespace JeiForVS
 
             count = Math.Max(1, count);
             // Grid already laid out for this recipe: top every cell up by count more crafts.
-            if (!max)
+            if (!max && topUp)
             {
                 string added = TryAddCrafts(capi, e, src.Grid, storage, count, out bool handled);
                 if (handled) { Sources.Invalidate(); return added; }
@@ -238,6 +263,7 @@ namespace JeiForVS
                 if (need > 0) return L.T("Some ingredients could not be moved.");
             }
             Sources.Invalidate();
+            filled = crafts;
             return !max && crafts < count ? L.F("Only had enough for {0} of {1} crafts.", crafts, count) : null;
         }
 
