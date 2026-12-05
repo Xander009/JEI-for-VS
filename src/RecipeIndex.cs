@@ -13,10 +13,6 @@ using Vintagestory.GameContent;
 
 namespace JeiForVS
 {
-    /// <summary>
-    /// One recipe input cell: a fixed stack, any of several stacks (cooking pot ingredients), or a recipe ingredient
-    /// (grid, voxel, barrel, other mods' recipe types; possibly a wildcard or tag).
-    /// </summary>
     public class Ing
     {
         public readonly ItemStack Fixed;
@@ -26,7 +22,7 @@ namespace JeiForVS
         public readonly int Qty;
         public readonly bool IsTool;
         private ItemStack[] alts;
-        private List<IRecipeIngredientBase> others; // other accepted tools, from recipes merged into this one
+        private List<IRecipeIngredientBase> others;
 
         public Ing(ItemStack fixedStack, int qty)
         {
@@ -47,10 +43,6 @@ namespace JeiForVS
             IsTool = src is CraftingRecipeIngredient cri && NotConsumed(cri);
         }
 
-        /// <summary>
-        /// True for tools like saws: kept on crafting, only losing durability. The client gets recipes over the network,
-        /// which carries Consume but not IsTool, so cri.IsTool alone is always false there.
-        /// </summary>
         public static bool NotConsumed(CraftingRecipeIngredient cri)
         {
             if (cri.IsTool) return true;
@@ -58,7 +50,6 @@ namespace JeiForVS
             catch { return !cri.Consume; }
         }
 
-        /// <summary>Accept another tool here too (recipes that differ only in which tool they take are shown as one).</summary>
         public void AddAlternative(IRecipeIngredientBase other)
         {
             (others ??= new List<IRecipeIngredientBase>()).Add(other);
@@ -67,7 +58,6 @@ namespace JeiForVS
 
         private bool IsExact => Fixed != null || (Options == null && others == null && Src.ResolvedItemStack != null && Src.MatchingType == EnumRecipeMatchType.Exact);
 
-        /// <summary>The only collectible this cell accepts, or null for wildcards, tags, options and merged tools. Used to index uses.</summary>
         public CollectibleObject ExactCollectible => IsExact ? (Fixed ?? Src.ResolvedItemStack).Collectible : null;
 
         public bool Matches(ItemStack s)
@@ -82,13 +72,11 @@ namespace JeiForVS
 
         private static bool Satisfies(IRecipeIngredientBase ing, ItemStack s)
         {
-            // Cheap reject before the attribute / wildcard check; this runs for every recipe in "craftable now".
             if (ing.MatchingType == EnumRecipeMatchType.Exact && ing.ResolvedItemStack != null && ing.ResolvedItemStack.Collectible != s.Collectible) return false;
             try { return ing.SatisfiesAsIngredient(s, false); }
             catch { return false; }
         }
 
-        /// <summary>Stacks to display for this cell. Wildcards are expanded once, on first display.</summary>
         public ItemStack[] Alts(ItemIndex items)
         {
             if (alts != null) return alts;
@@ -103,7 +91,7 @@ namespace JeiForVS
             {
                 if (!Matches(s)) continue;
                 list.Add(WithSize(s, Qty));
-                if (list.Count >= 256) break; // shortcut: caps cycling variants at 256, raise if a pack needs more
+                if (list.Count >= 256) break;
             }
             alts = list.ToArray();
             return alts;
@@ -120,16 +108,15 @@ namespace JeiForVS
     public class RecipeEntry
     {
         public string Category;
-        public int Width;           // input cells per row (grid recipes: recipe width)
-        public Ing[] Inputs;        // null cells are empty grid squares
+        public int Width;
+        public Ing[] Inputs;
         public ItemStack Output;
         public string Info;
-        public GridRecipe Grid;     // set for crafting-grid recipes, enables auto-fill
-        public bool[,,] Voxels;     // knapping / clay forming / smithing shape [x, layer, z], drawn under the row
-        internal int Index;         // position in the sorted list, for the uses index
+        public GridRecipe Grid;
+        public bool[,,] Voxels;
+        internal int Index;
         private Dictionary<string, string> outAttrs;
 
-        /// <summary>Output attributes as JSON, made once (comparing them used to dominate load time).</summary>
         internal Dictionary<string, string> OutputAttrs()
         {
             if (outAttrs != null) return outAttrs;
@@ -141,10 +128,6 @@ namespace JeiForVS
         }
     }
 
-    /// <summary>
-    /// Flat list of every recipe the client knows, indexed by output collectible. "Uses" lookups are
-    /// computed per item on demand and cached, so nothing scans the whole list twice for the same item.
-    /// </summary>
     public class RecipeIndex
     {
         public static readonly string[] CategoryOrder =
@@ -157,13 +140,11 @@ namespace JeiForVS
         private readonly List<RecipeEntry> all = new();
         private readonly Dictionary<CollectibleObject, List<RecipeEntry>> byOutput = new();
         private readonly Dictionary<CollectibleObject, List<RecipeEntry>> usesCache = new();
-        // Uses index: entries per exact ingredient collectible, plus every entry with a wildcard / tag cell.
         private readonly Dictionary<CollectibleObject, List<int>> exactUses = new();
         private readonly List<int> wildcardUses = new();
 
         public int Count => all.Count;
 
-        /// <summary>Milliseconds of the slower indexing phases, for the load log.</summary>
         public string Timing => string.Join(", ", timings);
         private readonly List<string> timings = new();
 
@@ -185,7 +166,6 @@ namespace JeiForVS
             Safe("other mods'", AddModRecipes);
             Safe("info", AddInfo);
 
-            // Stable sort keeps registry order inside each category.
             var order = CategoryOrder.Select((c, i) => (c, i)).ToDictionary(p => p.c, p => p.i);
             var sorted = all.OrderBy(e => order.TryGetValue(e.Category, out int i) ? i : 999).ToList();
             all.Clear();
@@ -226,7 +206,6 @@ namespace JeiForVS
 
         private void AddGridRecipes()
         {
-            // Recipes identical except for a tool cell (e.g. one plank recipe per saw) become one entry whose tool cell cycles.
             var merged = new Dictionary<string, List<RecipeEntry>>();
             foreach (GridRecipe r in capi.World.GridRecipes)
             {
@@ -241,7 +220,7 @@ namespace JeiForVS
                     if (cells[i] != null) ins[i] = new Ing(cells[i], Ing.NotConsumed(cells[i]) ? 1 : cells[i].Quantity);
                 }
 
-                string key = ins.Any(i => i?.IsTool == true) ? MergeKey(r, cells, output) : null; // only tool recipes merge
+                string key = ins.Any(i => i?.IsTool == true) ? MergeKey(r, cells, output) : null;
                 if (key != null && merged.TryGetValue(key, out var candidates))
                 {
                     RecipeEntry same = candidates.Find(x => x.Output.Equals(capi.World, output, GlobalConstants.IgnoredStackAttributes)
@@ -268,7 +247,6 @@ namespace JeiForVS
             }
         }
 
-        /// <summary>Exact tag check behind the key's tag hash, so a hash collision can never merge different ingredients.</summary>
         private static bool SameTags(CraftingRecipeIngredient[] a, CraftingRecipeIngredient[] b)
         {
             for (int i = 0; i < Math.Min(a.Length, b.Length); i++)
@@ -276,7 +254,6 @@ namespace JeiForVS
             return true;
         }
 
-        /// <summary>Key equal for recipes that differ only in their tool cells; null when a cell can't be compared safely.</summary>
         private static string MergeKey(GridRecipe r, CraftingRecipeIngredient[] cells, ItemStack output)
         {
             var sb = new System.Text.StringBuilder();
@@ -290,7 +267,6 @@ namespace JeiForVS
                 if (c == null) continue;
                 if (Ing.NotConsumed(c)) { sb.Append("tool"); hasTool = true; continue; }
                 if (c.Code == null && c.ResolvedItemStack == null && c.Tags.IsEmpty) return null;
-                // Tags matter: hide recipes share "hide-pelt-*" and differ only by a size tag.
                 sb.Append(c.Type).Append(':').Append(c.Code).Append('*').Append(c.Quantity).Append(':')
                   .Append(c.ResolvedItemStack?.Collectible?.Code).Append(':').Append(c.Attributes?.ToString())
                   .Append('#').Append(c.Tags.GetHashCode());
@@ -391,12 +367,8 @@ namespace JeiForVS
             }
         }
 
-        public const int NuggetsPerIngot = 20; // an ingot is 100 units, a nugget smelts to 5
+        public const int NuggetsPerIngot = 20;
 
-        /// <summary>
-        /// Nugget counts summing to total with every share inside its [min, max] ratio, closest to the middle of each range.
-        /// Null when no such split exists. Pure, checked by <see cref="AlloySelfCheck"/>.
-        /// </summary>
         public static int[] AlloyNuggets((float min, float max)[] ranges, int total)
         {
             int n = ranges.Length;
@@ -408,7 +380,6 @@ namespace JeiForVS
             int left = total - counts.Sum();
             while (left > 0)
             {
-                // Give the next nugget to the share furthest below the middle of its range that still has room.
                 int best = -1; double bestGap = double.MinValue;
                 for (int k = 0; k < n; k++)
                 {
@@ -422,10 +393,9 @@ namespace JeiForVS
             return counts;
         }
 
-        /// <summary>Null when <see cref="AlloyNuggets"/> behaves; else what went wrong.</summary>
         public static string AlloySelfCheck()
         {
-            int[] bronze = AlloyNuggets(new[] { (0.88f, 0.92f), (0.08f, 0.12f) }, 20);          // tin bronze
+            int[] bronze = AlloyNuggets(new[] { (0.88f, 0.92f), (0.08f, 0.12f) }, 20);
             if (bronze == null || bronze[0] != 18 || bronze[1] != 2) return L.T("tin bronze: ") + string.Join(",", bronze ?? new int[0]);
             int[] three = AlloyNuggets(new[] { (0.5f, 0.7f), (0.2f, 0.3f), (0.1f, 0.2f) }, 20);
             if (three == null || three.Sum() != 20 || three[0] < 10 || three[0] > 14 || three[1] < 4 || three[1] > 6 || three[2] < 2 || three[2] > 4) return L.T("three metals: ") + string.Join(",", three ?? new int[0]);
@@ -473,7 +443,6 @@ namespace JeiForVS
             return L.F("{0:0.#}-{1:0.#}", lo, hi);
         }
 
-        /// <summary>Cooking pot meals. Output: what the recipe cooks into, else a bowl of the meal made from the minimum ingredients.</summary>
         private void AddMeals()
         {
             List<CookingRecipe> recipes = capi.GetCookingRecipes();
@@ -506,15 +475,12 @@ namespace JeiForVS
             }
         }
 
-        /// <summary>What breaking a block gives, when that is not the block itself (ores, gravel to flint, leaves to sticks, ...).</summary>
         private void AddBlockDrops()
         {
             IPlayer player = capi.World.Player;
             var seen = new HashSet<Block>();
             foreach (ItemStack s in items.Stacks)
             {
-                // Once per block: attribute variants share its drops (887 clutter pieces are one block), and a variant
-                // that drops itself is skipped below anyway.
                 if (s.Block == null || !seen.Add(s.Block)) continue;
                 BlockDropItemStack[] drops;
                 try { drops = s.Block.GetDropsForHandbook(s, player); } catch { continue; }
@@ -530,7 +496,6 @@ namespace JeiForVS
             }
         }
 
-        /// <summary>Creature drops on death and from butchering ("harvestable" behavior). The input is the creature's spawn item.</summary>
         private void AddCreatureDrops()
         {
             foreach (EntityProperties et in capi.World.EntityTypes)
@@ -561,7 +526,6 @@ namespace JeiForVS
             }
         }
 
-        /// <summary>Pan drops per source material, from each pan block's "panningDrops" attribute.</summary>
         private void AddPanning()
         {
             foreach (ItemStack s in items.Stacks)
@@ -585,10 +549,6 @@ namespace JeiForVS
             }
         }
 
-        /// <summary>
-        /// Recipe types other mods add. 1.22 recipe classes share IRecipeBase (RecipeIngredients, RecipeOutput), so every list or
-        /// registry of them held by a mod system can be shown without knowing the mod. Vanilla types are indexed above.
-        /// </summary>
         private void AddModRecipes()
         {
             var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
@@ -627,7 +587,6 @@ namespace JeiForVS
             catch { }
         }
 
-        /// <summary>Item description and handbook sections as an "Info" entry, like JEI's Information tab.</summary>
         private void AddInfo()
         {
             var seen = new HashSet<CollectibleObject>();
@@ -636,7 +595,7 @@ namespace JeiForVS
                 CollectibleObject c = s.Collectible;
                 if (c?.Code == null || !seen.Add(c)) continue;
                 var parts = new List<string>();
-                string desc = L.Exact($"{c.Code.Domain}:{(s.Class == EnumItemClass.Block ? "block" : "item")}desc-{c.Code.Path}"); // most items have none
+                string desc = L.Exact($"{c.Code.Domain}:{(s.Class == EnumItemClass.Block ? "block" : "item")}desc-{c.Code.Path}");
                 if (!string.IsNullOrWhiteSpace(desc)) parts.Add(desc);
                 JsonObject[] sections = null;
                 try { sections = c.Attributes?["handbook"]?["extraSections"]?.AsArray(); } catch { }
@@ -664,11 +623,8 @@ namespace JeiForVS
             return js.ResolvedItemstack;
         }
 
-        /// <summary>Crafting-grid recipes only (for "craftable now").</summary>
         public IEnumerable<RecipeEntry> GridEntries => all.Where(e => e.Grid != null);
 
-        // Workstation / tool shown above each category, like JEI recipe catalysts. Looked up by code prefix
-        // because exact codes carry material variants; categories without a sensible station have none.
         private static readonly Dictionary<string, string[]> CatalystCodes = new()
         {
             ["Smelting"] = new[] { "firepit" },
@@ -695,10 +651,6 @@ namespace JeiForVS
             return s;
         }
 
-        /// <summary>
-        /// Same answer as RecipesFor(stack) having a non-Info entry, without building lists; runs for every stack at load.
-        /// An output equal to the stack is also compatible with it, so the compatibility test alone decides.
-        /// </summary>
         public bool HasRecipe(ItemStack stack)
         {
             if (stack?.Collectible == null || !byOutput.TryGetValue(stack.Collectible, out var list)) return false;
@@ -706,7 +658,7 @@ namespace JeiForVS
             foreach (RecipeEntry e in list)
             {
                 if (e.Category == "Info") continue;
-                if (e.OutputAttrs().Count == 0) return true; // nothing to contradict
+                if (e.OutputAttrs().Count == 0) return true;
                 if (Compatible(e, mine ??= AttrsOf(stack))) return true;
             }
             return false;
@@ -715,10 +667,8 @@ namespace JeiForVS
         public List<RecipeEntry> RecipesFor(ItemStack stack)
         {
             if (stack?.Collectible == null || !byOutput.TryGetValue(stack.Collectible, out var list)) return new List<RecipeEntry>();
-            // Prefer recipes whose output matches the variant attributes (e.g. a specific meal or colour).
             var exact = list.Where(e => e.Output.Equals(capi.World, stack, GlobalConstants.IgnoredStackAttributes)).ToList();
             if (exact.Count > 0) return exact;
-            // Otherwise only outputs whose attributes don't contradict the stack's: one clutter recipe must not count for every clutter piece.
             Dictionary<string, string> mine = AttrsOf(stack);
             return list.Where(e => Compatible(e, mine)).ToList();
         }
@@ -730,7 +680,6 @@ namespace JeiForVS
             return d;
         }
 
-        /// <summary>False if the output sets an attribute the stack also has, to a different value.</summary>
         private static bool Compatible(RecipeEntry e, Dictionary<string, string> stackAttrs)
         {
             if (stackAttrs.Count == 0) return true;
@@ -743,7 +692,6 @@ namespace JeiForVS
         {
             if (stack?.Collectible == null) return new List<RecipeEntry>();
             if (usesCache.TryGetValue(stack.Collectible, out var cached)) return cached;
-            // Only entries that can use this item: its exact-ingredient entries plus all wildcard entries, in list order.
             var candidates = new SortedSet<int>(wildcardUses);
             if (exactUses.TryGetValue(stack.Collectible, out var ks)) candidates.UnionWith(ks);
             var list = new List<RecipeEntry>();
@@ -755,7 +703,6 @@ namespace JeiForVS
                     if (i != null && i.Matches(stack)) { list.Add(e); break; }
                 }
             }
-            // A workstation's uses include everything made in it, like JEI recipe catalysts (uses of a quern: all grinding).
             string path = stack.Collectible.Code?.Domain == "game" ? stack.Collectible.Code.Path : null;
             if (path != null)
             {
@@ -772,7 +719,6 @@ namespace JeiForVS
 
         public ItemIndex Items => items;
 
-        /// <summary>Adds a recipe after indexing (public API): updates the output, uses and has-recipe lookups.</summary>
         public void AddExternal(RecipeEntry e)
         {
             int before = all.Count;
@@ -796,7 +742,6 @@ namespace JeiForVS
             if (e.Category != "Info") items.MarkHasRecipe(e.Output);
         }
 
-        /// <summary>Sets the workstation shown for a category (public API).</summary>
         public void SetCatalyst(string category, ItemStack station) => catalysts[category] = station;
     }
 }

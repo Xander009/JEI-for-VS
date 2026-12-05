@@ -9,14 +9,12 @@ using Vintagestory.GameContent;
 
 namespace JeiForVS
 {
-    /// <summary>Server to client on join: the server runs JEI too, and pulls from containers within this radius.</summary>
     [ProtoContract(ImplicitFields = ImplicitFields.AllPublic)]
     public class PullInfo
     {
         public int Radius;
     }
 
-    /// <summary>Client to server: move these container slots into the player's crafting grid.</summary>
     [ProtoContract(ImplicitFields = ImplicitFields.AllPublic)]
     public class PullRequest
     {
@@ -26,24 +24,18 @@ namespace JeiForVS
     [ProtoContract(ImplicitFields = ImplicitFields.AllPublic)]
     public class PullMove
     {
-        public int X, Y, Z;     // container position
-        public int Slot;        // slot in the container's inventory
-        public string Code;     // expected item code, so a changed slot is skipped
+        public int X, Y, Z;
+        public int Slot;
+        public string Code;
         public int Quantity;
-        public int GridSlot;    // 0-8 in the crafting grid
+        public int GridSlot;
     }
 
     public class JeiServerConfig
     {
-        // Players with JEI can fill the crafting grid from containers within this many blocks (0 = off).
-        // Every move is checked: distance, land claim access and reinforcement locks, like opening the container.
         public int PullRadius = 16;
     }
 
-    /// <summary>
-    /// Optional server half. Without it JEI is client-only and fills the grid from your inventory and open containers;
-    /// with it the server also moves ingredients out of nearby containers you are allowed to use.
-    /// </summary>
     public class JeiServerSystem : ModSystem
     {
         public const string Channel = "jeiforvs";
@@ -69,7 +61,6 @@ namespace JeiForVS
 
         private void OnPull(IServerPlayer player, PullRequest req)
         {
-            // Trust boundary: everything in the request is checked as if the player had opened the container by hand.
             if (config.PullRadius <= 0 || req?.Moves == null || req.Moves.Count > 64 || player?.Entity == null) return;
             IInventory grid = player.InventoryManager.GetOwnInventory(GlobalConstants.craftingInvClassName);
             if (grid == null) return;

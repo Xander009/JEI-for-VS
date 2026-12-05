@@ -2,21 +2,14 @@ using System;
 
 namespace JeiForVS
 {
-    /// <summary>Screen rectangle in pixels.</summary>
     public readonly record struct Box(double X, double Y, double W, double H)
     {
         public double Right => X + W;
         public bool Hits(Box o) => X < o.Right && o.X < Right && Y < o.Y + o.H && o.Y < Y + H;
     }
 
-    /// <summary>Where to put a dialog that opened on top of the JEI list. Pure, so it can be checked without the game.</summary>
     public static class DialogSpace
     {
-        /// <summary>
-        /// New x for <paramref name="dlg"/>: beside the list (towards the screen centre), else mirrored to the other screen side.
-        /// A spot no other dialog uses (<paramref name="taken"/> false) wins; otherwise the first spot that fits on screen
-        /// without covering the list. Null when neither fits.
-        /// </summary>
         public static double? FreeX(Box dlg, Box jei, double screenW, double gap, Func<Box, bool> taken)
         {
             bool jeiOnLeft = jei.X + jei.W / 2 < screenW / 2;
@@ -32,10 +25,9 @@ namespace JeiForVS
             return fallback;
         }
 
-        /// <summary>Null when <see cref="FreeX"/> behaves; else what went wrong. Run once at startup.</summary>
         public static string SelfCheck()
         {
-            var jei = new Box(1400, 100, 500, 800);   // list on the right of a 1920 px screen
+            var jei = new Box(1400, 100, 500, 800);
             var chest = new Box(1600, 300, 300, 200);
             var inventory = new Box(660, 200, 600, 600);
             double? a = FreeX(chest, jei, 1920, 10, _ => false);

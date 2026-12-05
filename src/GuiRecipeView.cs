@@ -7,14 +7,10 @@ using Vintagestory.API.Config;
 
 namespace JeiForVS
 {
-    /// <summary>
-    /// Recipes / uses of one item, grouped by category, paged to fit the screen. Only the visible
-    /// page is composed; navigation rebuilds a handful of elements.
-    /// </summary>
     public class GuiRecipeView : GuiDialog
     {
         private const double S = RecipeLayout.S;
-        private const double Width = RecipeLayout.OutX + S + 110; // two button columns: + / All, Plan
+        private const double Width = RecipeLayout.OutX + S + 110;
 
         private readonly JeiSystem jei;
         private readonly Stack<(ItemStack stack, bool uses, int cat, int page)> history = new();
@@ -32,7 +28,6 @@ namespace JeiForVS
         private int cycleStep;
         private int batch = 1;
 
-        // Other variants of the focused item (colours, woods, ...), shown as a paged row above the recipes.
         private const int VariantCols = 5;
         private ItemStack[] variants = Array.Empty<ItemStack>();
         private int variantPage;
@@ -48,7 +43,6 @@ namespace JeiForVS
 
         public bool Owns(ItemSlot slot) => inv != null && slot?.Inventory == inv;
 
-        /// <summary>Returns false when there is nothing to show.</summary>
         public bool Show(ItemStack stack, bool showUses)
         {
             List<RecipeEntry> list = showUses ? jei.Recipes.UsesOf(stack) : jei.Recipes.RecipesFor(stack);
@@ -67,21 +61,17 @@ namespace JeiForVS
         {
             focus = stack;
             uses = showUses;
-            variants = jei.Items.VariantsOf(stack, withRecipeOnly: !showUses); // in Uses mode, raw materials without a recipe still matter
+            variants = jei.Items.VariantsOf(stack, withRecipeOnly: !showUses);
             string key = ItemIndex.KeyOf(stack);
             int at = Array.FindIndex(variants, v => ItemIndex.KeyOf(v) == key);
             variantPage = Math.Max(0, at) / VariantCols;
-            entries = showUses ? list : CraftableFirst(list); // shortcut: Uses lists can be thousands long, so only Recipes is sorted; extend if Uses gets fast enough
+            entries = showUses ? list : CraftableFirst(list);
             cats = entries.Select(e => e.Category).Distinct().ToList();
             cat = Math.Clamp(newCat, 0, cats.Count - 1);
             page = newPage;
             Compose();
         }
 
-        /// <summary>
-        /// Recipes you have everything for come first, then those needing only nearby storage, then by fewest missing
-        /// ingredients; otherwise the original order. A new list: UsesOf returns a cached one.
-        /// </summary>
         private List<RecipeEntry> CraftableFirst(List<RecipeEntry> list)
         {
             if (list.Count < 2) return list;
@@ -93,7 +83,7 @@ namespace JeiForVS
                     int rank = no > 0 ? 2 : have.Any(h => h == AutoFill.Have.NearbyOnly) ? 1 : 0;
                     return (e, rank, no);
                 })
-                .OrderBy(t => t.rank).ThenBy(t => t.no) // stable: ties keep the original order
+                .OrderBy(t => t.rank).ThenBy(t => t.no)
                 .Select(t => t.e).ToList();
         }
 
@@ -143,8 +133,6 @@ namespace JeiForVS
         {
             double screenH = capi.Render.FrameHeight / RuntimeEnv.GUIScale;
             bool hasVariants = variants.Length > 1;
-            // Fixed height: the variants row and the body always get the same space, so the dialog (and the page
-            // buttons) never move or resize while paging or switching items.
             double maxBody = Math.Clamp(screenH - 290 - (S + 10), 2 * S + 40, 700);
 
             List<RecipeEntry> inCat = entries.Where(e => e.Category == cats[cat]).ToList();
@@ -174,7 +162,6 @@ namespace JeiForVS
                 .AddDialogTitleBar(title, () => TryClose())
                 .BeginChildElements(bg);
 
-            // Row 1: Back, Recipes/Uses swap, bookmark.   Row 2: category < >.   Catalyst slot on the right of both.
             ElementBounds backB = ElementBounds.Fixed(0, 35, 60, 24);
             ElementBounds swapB = ElementBounds.Fixed(65, 35, 80, 24);
             ElementBounds markB = ElementBounds.Fixed(150, 35, 30, 24);
@@ -184,7 +171,6 @@ namespace JeiForVS
             ElementBounds catalystB = ElementStdBounds.SlotGrid(EnumDialogArea.None, Width - S, 35, 1, 1);
             bg.WithChildren(backB, swapB, markB, catPrevB, catNextB, catB, catalystB);
 
-            // How many crafts "+" adds and "Plan" plans for; shared by every recipe on the page and kept while the dialog is open.
             {
                 ElementBounds batchLabelB = ElementBounds.Fixed(188, 39, 45, 24);
                 ElementBounds batchB = ElementBounds.Fixed(235, 35, 60, 24);
@@ -278,7 +264,7 @@ namespace JeiForVS
                 k++;
             }
 
-            y = Math.Max(y, bodyEnd); // a single recipe taller than the body still fits
+            y = Math.Max(y, bodyEnd);
             ElementBounds prevB = ElementBounds.Fixed(0, y + 4, 40, 24);
             ElementBounds pageB = ElementBounds.Fixed(45, y + 8, Width - 90, 24);
             ElementBounds nextB = ElementBounds.Fixed(Width - 40, y + 4, 40, 24);
@@ -316,7 +302,6 @@ namespace JeiForVS
             };
         }
 
-        /// <summary>A variant click switches to that variant in the current mode (recipes or uses), whichever button was used.</summary>
         private void HookVariantClicks(GuiElementItemSlotGrid grid)
         {
             if (grid == null) return;
@@ -335,7 +320,6 @@ namespace JeiForVS
             Compose();
         }
 
-        // Rebuilding the composer from inside one of its own event handlers is unsafe; run it after the event.
         private void Defer(Action a) => capi.Event.EnqueueMainThreadTask(a, "jeiforvs-recipes");
 
         private void ToggleBookmark()
@@ -344,7 +328,6 @@ namespace JeiForVS
             Compose();
         }
 
-        /// <summary>Recompose in place, e.g. after a bookmark change from the hotkey.</summary>
         public void Refresh()
         {
             if (IsOpened() && focus != null) Compose();
@@ -374,7 +357,6 @@ namespace JeiForVS
 
         private void OnBatchChanged(string text)
         {
-            // Empty or invalid while typing counts as 1; capped at 64 like a full fill.
             batch = int.TryParse(text, out int n) ? Math.Clamp(n, 1, 64) : 1;
         }
 
@@ -391,14 +373,13 @@ namespace JeiForVS
 
         private void OnTick(float dt)
         {
-            // JEI convention: holding Shift freezes ingredient cycling so a variant can be read or clicked.
             if (!RecipeLayout.ShiftHeld(capi))
             {
                 cycleStep++;
                 ItemSlot hovered = capi.World.Player.InventoryManager.CurrentHoveredSlot;
                 foreach (var (slot, alts) in cycling)
                 {
-                    if (inv[slot] == hovered) continue; // keep the tooltip stable while hovering
+                    if (inv[slot] == hovered) continue;
                     inv[slot].Itemstack = alts[cycleStep % alts.Length];
                     inv.DirtySlots.Add(slot);
                 }
@@ -428,7 +409,6 @@ namespace JeiForVS
 
         public override void OnKeyDown(KeyEvent args)
         {
-            // Backspace goes back, unless the Crafts box is being edited.
             if (args.KeyCode == (int)GlKeys.BackSpace && history.Count > 0 && SingleComposer?.CurrentTabIndexElement == null)
             {
                 Defer(Back);

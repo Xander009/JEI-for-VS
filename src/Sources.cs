@@ -7,18 +7,14 @@ using Vintagestory.API.MathTools;
 
 namespace JeiForVS
 {
-    /// <summary>
-    /// Where ingredients can come from. Player and Opened slots can be moved from (the server knows those
-    /// inventories are open); Nearby slots are only counted, for "craftable now" and the missing tints.
-    /// </summary>
     public class Sources
     {
-        public readonly List<ItemSlot> Player = new();  // hotbar + backpack contents
-        public readonly List<ItemSlot> Opened = new();  // open chests, vessels, ...
-        public readonly List<ItemSlot> Nearby = new();  // containers within the configured radius
-        public readonly List<(BlockPos pos, IInventory inv)> NearbyContainers = new(); // where Nearby comes from (Find)
-        public readonly List<ItemSlot> Grid = new();    // the player's 3x3 crafting grid
-        internal object InReachTypes, AllTypes;          // AutoFill's item grouping, made once per snapshot
+        public readonly List<ItemSlot> Player = new();
+        public readonly List<ItemSlot> Opened = new();
+        public readonly List<ItemSlot> Nearby = new();
+        public readonly List<(BlockPos pos, IInventory inv)> NearbyContainers = new();
+        public readonly List<ItemSlot> Grid = new();
+        internal object InReachTypes, AllTypes;
 
         private static Sources cached;
         private static long cachedAt;
@@ -33,7 +29,6 @@ namespace JeiForVS
 
         public IEnumerable<ItemSlot> Movable { get { foreach (var s in Player) yield return s; foreach (var s in Opened) yield return s; } }
 
-        /// <summary>Snapshot of all sources, reused for up to 1.5 s so per-tick callers (recipe view, list) stay cheap.</summary>
         public static Sources Gather(ICoreClientAPI capi, int radius, bool fresh = false)
         {
             long now = capi.ElapsedMilliseconds;
@@ -44,7 +39,6 @@ namespace JeiForVS
             IInventory hotbar = im.GetHotbarInventory();
             if (hotbar != null) for (int i = 0; i < Math.Min(10, hotbar.Count); i++) src.Player.Add(hotbar[i]);
             IInventory backpack = im.GetOwnInventory(GlobalConstants.backpackInvClassName);
-            // Backpack slots 0-3 hold the bags themselves.
             if (backpack != null) for (int i = 4; i < backpack.Count; i++) src.Player.Add(backpack[i]);
             IInventory grid = im.GetOwnInventory(GlobalConstants.craftingInvClassName);
             if (grid != null) for (int i = 0; i < Math.Min(9, grid.Count); i++) src.Grid.Add(grid[i]);
@@ -66,11 +60,8 @@ namespace JeiForVS
 
         public static void Invalidate() => cached = null;
 
-        // Containers the player opened this session. On a server only these count as nearby storage: the client also
-        // receives the contents of other players' locked chests, and the tints must not reveal them.
         private static readonly HashSet<BlockPos> openedPositions = new();
 
-        /// <summary>Remembers where the player's open containers are. Cheap; called from a 100 ms tick.</summary>
         public static void RememberOpened(ICoreClientAPI capi)
         {
             var im = capi.World?.Player?.InventoryManager;

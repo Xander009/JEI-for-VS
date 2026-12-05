@@ -5,7 +5,6 @@ using Vintagestory.API.Common;
 
 namespace JeiForVS
 {
-    /// <summary>Draws one recipe row (inputs, arrow, output, info line). Shared by the recipe view and the hover preview.</summary>
     public static class RecipeLayout
     {
         public const double S = GuiItemList.SlotStep;
@@ -22,7 +21,7 @@ namespace JeiForVS
 
         public static double Height(RecipeEntry e) => Rows(e) * S + InfoHeight(e) + PatternHeight(e) + 14;
 
-        private const int PatternCols = 5;  // layers per row; 5 x 54 px fits both the recipe view and the hover preview
+        private const int PatternCols = 5;
         private const double Cell = 3, LayerStep = 16 * Cell + 6;
 
         private static int Layers(RecipeEntry e) => e.Voxels?.GetLength(1) ?? 0;
@@ -33,7 +32,6 @@ namespace JeiForVS
             return n == 0 ? 0 : 18 + (n + PatternCols - 1) / PatternCols * LayerStep;
         }
 
-        /// <summary>Top-down view of every layer, bottom layer first, so the shape can be built without the in-world picker.</summary>
         private static double AddPattern(GuiComposer c, ElementBounds bg, RecipeEntry e, double y, double width)
         {
             bool[,,] v = e.Voxels;
@@ -63,7 +61,6 @@ namespace JeiForVS
             return y + PatternHeight(e);
         }
 
-        // shortcut: estimates wrapped lines at ~55 characters (detail font, recipe view width); exact only with Cairo measuring.
         private static double InfoHeight(RecipeEntry e)
         {
             if (e.Info == null) return 0;
@@ -72,10 +69,6 @@ namespace JeiForVS
             return lines * 17 + 5;
         }
 
-        /// <summary>
-        /// Adds the row at <paramref name="y"/> and returns the y below it. Fills <paramref name="inv"/> from <paramref name="slot"/>,
-        /// records wildcard cells in <paramref name="cycling"/>, and names the grids "in{key}" / "out{key}".
-        /// </summary>
         public static double Add(GuiComposer c, ElementBounds bg, DummyInventory inv, ref int slot, RecipeEntry e, double y, double width,
             ItemIndex items, List<(int slot, ItemStack[] alts)> cycling, string key, out int[] inSlots)
         {

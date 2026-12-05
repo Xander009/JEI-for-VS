@@ -9,13 +9,9 @@ namespace JeiForVS
 {
     public enum ListMode { Items, Bookmarks, Recent }
 
-    /// <summary>
-    /// Paged item list. Composed once per screen size; paging and searching only swap the itemstacks
-    /// of a fixed DummyInventory, so only one page of items is ever rendered.
-    /// </summary>
     public class GuiItemList : GuiDialog
     {
-        public const double SlotStep = 51; // GuiElementPassiveItemSlot.unscaledSlotSize + slot padding
+        public const double SlotStep = 51;
         private const double GridTop = 130;
 
         private static readonly string[] FilterLabels = { L.T("All"), L.T("Recipes"), L.T("Craftable") };
@@ -39,18 +35,18 @@ namespace JeiForVS
         private readonly JeiSystem jei;
         private DummyInventory inv;
         private List<(int index, VariantSlot kind)> hits = new();
-        private readonly HashSet<int> openGroups = new();            // variant groups opened by clicking their slot
-        private VariantSlot[] pageKinds = Array.Empty<VariantSlot>(); // per slot of the shown page
+        private readonly HashSet<int> openGroups = new();
+        private VariantSlot[] pageKinds = Array.Empty<VariantSlot>();
         private LoadedTexture closedMark, openMark;
-        private double markScale;                                   // GUI scale the badges were drawn at
-        private const double MarkSize = 20;                         // badge diameter, unscaled (a slot is 48)
-        private const string GroupTint = "#3d5878";                 // background of an open group's slots
+        private double markScale;
+        private const double MarkSize = 20;
+        private const string GroupTint = "#3d5878";
         private string query = "";
         private string modFilter = "";
         private string modSearch = "";
         private ListMode mode = ListMode.Items;
         private HashSet<CollectibleObject> craftableNow;
-        private int first; // list position shown in the top-left slot, always a row start
+        private int first;
         private int cols;
         private int composedW, composedH;
         private bool composedLeft, composedCheat, needsCompose;
@@ -89,10 +85,9 @@ namespace JeiForVS
 
         private void OnTick(float dt)
         {
-            // "Craftable now" follows the inventory while the list is open.
-            TintMatches(); // containers opened since the last search
+            TintMatches();
             if (mode == ListMode.Items && jei.Config.Filter == ItemFilter.CraftableNow) Refresh(keepPage: true);
-            else if (query.Contains('#') && jei.Items.TooltipProgress < 1) ShowPage(); // progress label
+            else if (query.Contains('#') && jei.Items.TooltipProgress < 1) ShowPage();
         }
 
         public override void OnRenderGUI(float deltaTime)
@@ -101,12 +96,6 @@ namespace JeiForVS
             base.OnRenderGUI(deltaTime);
         }
 
-        /// <summary>
-        /// Moves other dialogs that cover the list (chests open on the right, where the list is) beside it or to the
-        /// other screen side. Runs every frame, so recomposed or late-opened dialogs are caught too; a moved dialog
-        /// no longer overlaps, so it is moved once. Left alone: JEI's own dialogs, the inventory (the list is sized
-        /// around it), dialogs the player placed by hand, and block dialogs floating over their block (immersive mouse mode).
-        /// </summary>
         private void KeepClear()
         {
             ElementBounds lb = SingleComposer?.Bounds;
@@ -138,7 +127,6 @@ namespace JeiForVS
             }
         }
 
-        /// <summary>Screen area of all of a dialog's composers; width 0 when it has none.</summary>
         private static Box BoxOf(GuiDialog d)
         {
             double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
@@ -164,7 +152,6 @@ namespace JeiForVS
 
             double screenW = composedW / RuntimeEnv.GUIScale;
             double screenH = composedH / RuntimeEnv.GUIScale;
-            // Leave the centre ~600px for the vanilla inventory.
             cols = Math.Clamp((int)((screenW / 2 - 300 - 40) / SlotStep), 4, jei.Config.MaxColumns);
             int rows = Math.Clamp((int)((screenH - 40 - GridTop - 45 - 2 * GuiStyle.ElementToDialogPadding - 30) / SlotStep), 2, 40);
 
@@ -173,7 +160,7 @@ namespace JeiForVS
             ElementBounds gridB = ElementStdBounds.SlotGrid(EnumDialogArea.None, 0, GridTop, cols, rows);
             double w = gridB.fixedWidth;
             ElementBounds searchB = ElementBounds.Fixed(0, 35, w, 28);
-            double tabW = (w - 50) / 3; // room for the settings button
+            double tabW = (w - 50) / 3;
             ElementBounds cfgB = ElementBounds.Fixed(w - 35, 68, 35, 24);
             var tabB = new ElementBounds[3];
             for (int i = 0; i < 3; i++) tabB[i] = ElementBounds.Fixed(i * (tabW + 5), 68, tabW, 24);
@@ -251,7 +238,6 @@ namespace JeiForVS
             Refresh(keepPage: true);
         }
 
-        /// <summary>Badge in the top-left corner of a slot: "+" on a closed variant group, "-" on an open one.</summary>
         private void RenderGroupMarks(ElementBounds b)
         {
             if (closedMark == null || markScale != RuntimeEnv.GUIScale) MakeMarks();
@@ -260,12 +246,10 @@ namespace JeiForVS
             {
                 LoadedTexture mark = pageKinds[i] == VariantSlot.Closed ? closedMark : pageKinds[i] == VariantSlot.Open ? openMark : null;
                 if (mark == null) continue;
-                // z 350: over the slot grid's items (it draws at 50 and 250), under hover texts (500) and item tooltips (1000).
                 capi.Render.Render2DLoadedTexture(mark, (float)b.renderX + (i % cols) * step + inset, (float)b.renderY + (i / cols) * step + inset, 350);
             }
         }
 
-        /// <summary>Both badges at the current GUI scale.</summary>
         private void MakeMarks()
         {
             DisposeMarks();
@@ -274,10 +258,6 @@ namespace JeiForVS
             openMark = MakeMark(plus: false);
         }
 
-        /// <summary>
-        /// Dark disc with a gold ring and a thick gold sign, drawn with Cairo: a font's "+" was too small to see,
-        /// and RenderRectangle draws nothing in the GUI pass.
-        /// </summary>
         private LoadedTexture MakeMark(bool plus)
         {
             int size = Math.Max(10, (int)Math.Ceiling(GuiElement.scaled(MarkSize)));
@@ -318,7 +298,6 @@ namespace JeiForVS
             DisposeMarks();
         }
 
-        /// <summary>"All mods" plus every mod whose name or id contains the mod search text. The current choice always stays listed.</summary>
         private (string[] values, string[] names) ModChoices()
         {
             string q = modSearch.Trim();
@@ -352,7 +331,6 @@ namespace JeiForVS
             Refresh();
         }
 
-        /// <summary>Called when bookmarks or history change, so those tabs stay current.</summary>
         public void OnListsChanged(bool force = false)
         {
             if (IsOpened() && (force || mode != ListMode.Items)) Refresh(keepPage: true);
@@ -380,7 +358,7 @@ namespace JeiForVS
             first = 0;
             craftableNow = null;
             if (mode != ListMode.Items) mode = ListMode.Items;
-            Compose(); // button label and hover text change
+            Compose();
         }
 
         private void CycleSort()
@@ -388,7 +366,7 @@ namespace JeiForVS
             jei.Config.Sort = (SortOrder)(((int)jei.Config.Sort + 1) % SortLabels.Length);
             jei.SaveConfig();
             first = 0;
-            Compose(); // button label and hover text change
+            Compose();
         }
 
         private void OnCheatToggled(bool on)
@@ -433,8 +411,7 @@ namespace JeiForVS
                     List<int> found = jei.Items.Filter(query, pre);
                     bool searching = query.Trim().Length > 0;
                     matched = searching ? new HashSet<int>(found) : null;
-                    jei.Items.Sort(found, jei.Config.Sort); // before collapsing, so each group shows its first item in this order
-                    // A search lists every matching variant; without one, each variant group takes one slot until clicked open.
+                    jei.Items.Sort(found, jei.Config.Sort);
                     hits = searching ? Plain(found) : ItemIndex.Collapse(found, jei.Items.GroupOf, openGroups);
                     break;
             }
@@ -448,8 +425,6 @@ namespace JeiForVS
         {
             if (!openGroups.Remove(group)) openGroups.Add(group);
             Refresh(keepPage: true);
-            // An opened group near the bottom would continue on the next page: scroll down by rows until its last
-            // variant shows, but never past the group's own slot.
             int head = hits.FindIndex(h => h.kind == VariantSlot.Open && jei.Items.GroupOf(h.index) == group);
             if (head < 0 || inv == null) return;
             int end = head;
@@ -459,10 +434,8 @@ namespace JeiForVS
             ShowPage();
         }
 
-        // ---- Search matches in your own inventory and open containers ----------------------------------------
-
-        private HashSet<int> matched;                               // stack indices matching the current Items search
-        private readonly Dictionary<ItemSlot, string> tinted = new(); // tinted slot, its own background colour before
+private HashSet<int> matched;
+        private readonly Dictionary<ItemSlot, string> tinted = new();
 
         private void TintMatches()
         {
@@ -482,13 +455,11 @@ namespace JeiForVS
             tinted.Clear();
         }
 
-        /// <summary>Rebuilds the list (settings such as MaxColumns changed).</summary>
         public void Recompose()
         {
             if (IsOpened()) Compose(); else needsCompose = true;
         }
 
-        /// <summary>Puts the keyboard cursor into the search field (Ctrl+F).</summary>
         public void FocusSearch()
         {
             GuiElementTextInput input = SingleComposer?.GetTextInput("search");
@@ -509,14 +480,12 @@ namespace JeiForVS
             return result;
         }
 
-        /// <summary>List position of the last page's first slot (page-aligned); 0 for an empty list.</summary>
         private int LastPageStart(int n) => hits.Count == 0 ? 0 : (hits.Count - 1) / n * n;
 
         private void FlipPage(int dir)
         {
             if (inv == null) return;
             int n = inv.Count;
-            // Wrap around like JEI. Steps from a scrolled position (see ToggleGroup) keep it until the first page.
             if (dir > 0) first = first + n >= hits.Count ? 0 : first + n;
             else first = first <= 0 ? LastPageStart(n) : Math.Max(0, first - n);
             ShowPage();
@@ -528,7 +497,7 @@ namespace JeiForVS
             int n = inv.Count;
             if (pageKinds.Length != n) pageKinds = new VariantSlot[n];
             int pages = Math.Max(1, (hits.Count + n - 1) / n);
-            if (first >= hits.Count || first < 0) first = Math.Max(0, Math.Min(first, LastPageStart(n))); // the list got shorter
+            if (first >= hits.Count || first < 0) first = Math.Max(0, Math.Min(first, LastPageStart(n)));
             int pageNo = Math.Min(pages, (int)Math.Round((double)first / n) + 1);
             ItemStack[] stacks = jei.Items.Stacks;
             for (int i = 0; i < n; i++)
@@ -562,9 +531,7 @@ namespace JeiForVS
 
         public override void OnMouseWheel(MouseWheelEventArgs args)
         {
-            // Shift + wheel cycles the hover preview through the item's recipes.
             if (RecipeLayout.ShiftHeld(capi) && jei.CyclePreview(args.delta > 0 ? -1 : 1)) { args.SetHandled(true); return; }
-            // An open mod dropdown scrolls its own list; otherwise the wheel flips pages.
             bool dropDownOpen = SingleComposer?.GetDropDown("mod")?.listMenu?.IsOpened == true;
             if (!dropDownOpen && SingleComposer != null && SingleComposer.Bounds.PointInside(capi.Input.MouseX, capi.Input.MouseY))
             {
@@ -575,13 +542,11 @@ namespace JeiForVS
             base.OnMouseWheel(args);
         }
 
-        // Returning false keeps the vanilla slot click (pick up / move) from ever touching the display inventory.
         private bool OnSlotClick(int index)
         {
             ItemStack stack = inv[index]?.Itemstack;
             if (stack == null) return false;
             bool right = lastButton == EnumMouseButton.Right;
-            // Left click on a variant group opens or closes it in place, cheat mode too; right click acts on the item shown.
             int pos = first + index;
             VariantSlot kind = pos < hits.Count ? hits[pos].kind : VariantSlot.Item;
             if (!right && !RecipeLayout.CtrlHeld(capi) && kind is VariantSlot.Closed or VariantSlot.Open)
@@ -592,8 +557,7 @@ namespace JeiForVS
             }
             if (RecipeLayout.CtrlHeld(capi))
             {
-                // A closed group stands for all its variants: hiding only the one shown would just bring up the next.
-                ItemStack[] targets = kind == VariantSlot.Closed ? jei.Items.VariantsOf(stack).OrderBy(v => v == stack ? 0 : 1).ToArray() : new[] { stack }; // shown one first, for the chat line
+                ItemStack[] targets = kind == VariantSlot.Closed ? jei.Items.VariantsOf(stack).OrderBy(v => v == stack ? 0 : 1).ToArray() : new[] { stack };
                 if (RecipeLayout.ShiftHeld(capi)) capi.Event.EnqueueMainThreadTask(() => { jei.ToggleHidden(targets); Refresh(keepPage: true); }, "jeiforvs-hide");
                 else jei.Find(targets);
                 return false;

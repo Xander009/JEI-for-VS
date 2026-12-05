@@ -9,7 +9,6 @@
     <LangVersion>latest</LangVersion>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
 
-    <!-- Compiled against the official 1.22.7 game DLLs in refs/1.22.7 (from the 1.22.7 server package). -->
     <GameRefs Condition="'$(GameRefs)' == ''">$(MSBuildProjectDirectory)\refs\1.22.7</GameRefs>
 
     <ModOutputDir Condition="'$(ModOutputDir)' == '' And $([MSBuild]::IsOSPlatform('Windows'))">$(APPDATA)\VintagestoryData\Mods</ModOutputDir>
@@ -28,19 +27,15 @@
 
   <Target Name="PackMod" AfterTargets="Build">
     <PropertyGroup>
-      <!-- Zip named after the modinfo.json version (JeiForVS_1.0.7.zip), so the user sees which build is installed. -->
       <ModVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/resources/modinfo.json')), '"version"\s*:\s*"([^"]+)"').Groups[1].Value)</ModVersion>
       <ZipName>$(AssemblyName)_$(ModVersion).zip</ZipName>
     </PropertyGroup>
     <Error Condition="'$(ModVersion)' == ''" Text="No version found in resources/modinfo.json" />
     <ItemGroup>
-      <!-- Older builds would load alongside the new one (JEI and Ponder share the modid, so both go from Mods).
-           The project folder keeps the newest zip of each: only older JEI zips are removed there. -->
       <OldZips Include="$(ModOutputDir)/$(AssemblyName)*.zip;$(MSBuildProjectDirectory)/$(AssemblyName)_*.zip" />
     </ItemGroup>
     <Delete Files="@(OldZips)" />
     <MakeDir Directories="$(ModOutputDir)" Condition="!Exists('$(ModOutputDir)')" />
-    <!-- tar.exe, not Compress-Archive: PowerShell 5 writes "\" into zip paths, which the game can't read inside assets/. -->
     <Exec
       Condition="$([MSBuild]::IsOSPlatform('Windows'))"
       Command="&quot;$(SystemRoot)\System32\tar.exe&quot; -a -c -f &quot;$(ModOutputDir)\$(ZipName)&quot; -C &quot;$(MSBuildProjectDirectory)\$(OutputPath).&quot; $(AssemblyName).dll -C &quot;$(MSBuildProjectDirectory)\resources&quot; modinfo.json modicon.png assets"

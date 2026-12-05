@@ -11,44 +11,33 @@ using Vintagestory.API.Util;
 
 namespace JeiForVS
 {
-    /// <summary>A list slot: a plain item, a variant group (closed or open), or one variant of an open group.</summary>
     public enum VariantSlot { Item, Closed, Open, Member }
 
-    /// <summary>
-    /// Every displayable stack plus pre-lowercased search keys. Built once at world load, so
-    /// opening the list and typing never touches GetName() or the collectible registry.
-    /// Tooltip text ($ search) is the exception: it is built on first use, then cached.
-    /// </summary>
     public class ItemIndex
     {
         public readonly ItemStack[] Stacks;
         private readonly string[] names;
         private readonly string[] codes;
-        private readonly string[] mods;      // "domain modname", for @ search
-        public readonly string[] Domains;    // exact mod domain, for the mod filter
-        private string[] tooltips;          // built a few ms per tick on first # search; null entries not built yet
+        private readonly string[] mods;
+        public readonly string[] Domains;
+        private string[] tooltips;
         private int tooltipsDone;
         private long tooltipTick;
-        private string[] categories;        // tags + derived categories ($ search), built on first use
+        private string[] categories;
         private readonly Dictionary<string, int> byKey = new();
         private readonly Dictionary<string, int> byCode = new();
         private readonly ICoreClientAPI capi;
 
-        /// <summary>Mod domains that contribute at least one stack, with display names, sorted by name. "game" first.</summary>
         public readonly List<(string domain, string name)> ModList = new();
 
         private bool[] hasRecipe;
 
-        /// <summary>Position of each stack in the game's own (registration) order.</summary>
         private readonly int[] gameOrder;
-        /// <summary>Rank of each stack per sort order, built on first use. Stacks is already sorted by name, so its index is the Name rank.</summary>
         private readonly Dictionary<SortOrder, int[]> ranks = new();
 
-        /// <summary>Variant group of each stack, and each group's members in list order (e.g. every carpet colour).</summary>
         private int[] groupOf;
         private readonly List<int[]> groups = new();
 
-        /// <summary>Milliseconds per build phase, for the load log.</summary>
         public string Timing { get; private set; }
 
         public ItemIndex(ICoreClientAPI capi)
@@ -56,14 +45,12 @@ namespace JeiForVS
             this.capi = capi;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             bool cached = ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallstacks") != null;
-            // The survival handbook already builds this list at LevelFinalize; reuse it instead of a second pass.
             ItemStack[] source = ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallstacks") ?? BuildStacks(capi);
 
             long tSource = sw.ElapsedMilliseconds;
             string[] srcKeys = source.Select(KeyOf).ToArray();
             long tKeys = sw.ElapsedMilliseconds;
 
-            // Names from the last load when nothing that changes them changed, else from the game (then saved for next time).
             string signature = NameCache.Signature(capi);
             Dictionary<string, string> known = NameCache.Load(signature);
             var srcNames = new string[source.Length];
@@ -81,12 +68,10 @@ namespace JeiForVS
             }
             long tNames = sw.ElapsedMilliseconds;
 
-            // Alphabetical by display name, item code as tie-breaker.
             int[] order = Enumerable.Range(0, source.Length)
                 .OrderBy(i => srcNames[i], StringComparer.CurrentCultureIgnoreCase)
                 .ThenBy(i => source[i].Collectible?.Code?.ToString(), StringComparer.Ordinal)
                 .ToArray();
-            // Own copies at stack size 1, in a new array: the list shows no stack counts, and the handbook cache stays untouched.
             Stacks = order.Select(i => { ItemStack c = source[i].Clone(); c.StackSize = 1; return c; }).ToArray();
             gameOrder = order;
             long tSort = sw.ElapsedMilliseconds;
@@ -143,12 +128,6 @@ namespace JeiForVS
             return list.ToArray();
         }
 
-        /// <summary>
-        /// Display names from the last load, kept in VintagestoryData/Cache. Asking the game for 29000 names was the slowest part
-        /// of indexing: thousands of technical blocks (water flow states, multiblock parts) have no name, and each such lookup
-        /// tests every wildcard and regex translation key and writes a log line. Used only while the game version, language,
-        /// number of translations and every mod's version are the same; anything else asks the game again.
-        /// </summary>
         private static class NameCache
         {
             private class Data
@@ -176,7 +155,7 @@ namespace JeiForVS
                     Data d = Newtonsoft.Json.JsonConvert.DeserializeObject<Data>(System.IO.File.ReadAllText(FilePath));
                     return d?.Signature == signature ? d.Names : null;
                 }
-                catch { return null; } // unreadable: ask the game, then overwrite
+                catch { return null; }
             }
 
             public static void Save(string signature, Dictionary<string, string> names)
@@ -186,13 +165,12 @@ namespace JeiForVS
                     string tmp = FilePath + ".tmp";
                     System.IO.Directory.CreateDirectory(GamePaths.Cache);
                     System.IO.File.WriteAllText(tmp, Newtonsoft.Json.JsonConvert.SerializeObject(new Data { Signature = signature, Names = names }));
-                    System.IO.File.Move(tmp, FilePath, true); // whole file or nothing, never half written
+                    System.IO.File.Move(tmp, FilePath, true);
                 }
-                catch { } // no cache: next load asks the game again
+                catch { }
             }
         }
 
-        /// <summary>Precomputes which stacks have a recipe, so the "has recipe" filter is one array lookup.</summary>
         public void AttachRecipes(System.Func<ItemStack, bool> has)
         {
             var flags = new bool[Stacks.Length];
@@ -200,14 +178,6 @@ namespace JeiForVS
             hasRecipe = flags;
         }
 
-        /// <summary>
-        /// Stacks join one group when they share the code family (item/block + first code part, any mod; only for stacks
-        /// without attributes) and the last name word ("red carpet", "blue carpet"), the code family and the name with
-        /// materials blanked out ("tin bronze pickaxe head" = "copper pickaxe head"), the code family and a name differing
-        /// in one word only (stacks with attributes, e.g. wood types), the exact display name, or the same block with
-        /// attributes differing only in material.
-        /// Linked keys chain, so every key must be narrow: a broader one merged all clothing into one group.
-        /// </summary>
         private void BuildGroups()
         {
             int n = Stacks.Length;
@@ -232,38 +202,26 @@ namespace JeiForVS
             {
                 string path = codes[i];
                 int dash = path.IndexOf('-');
-                // Without the mod: titaniumtools:pickaxehead-titanium joins the game's pickaxe heads.
                 string family = (Stacks[i].Class == EnumItemClass.Block ? "b:" : "i:") + (dash > 0 ? path.Substring(0, dash) : path);
-                // Attribute variants of one block (every clutter piece is game:clutter) are distinct items unless their names differ in one word only.
-                // A code family alone is too broad (every clothes-* item), so it also needs the same last name word: pants with pants.
                 string[] words = names[i].Split(' ', StringSplitOptions.RemoveEmptyEntries);
                 if (words.Length == 0) continue;
                 string baseName = WithoutParen(names[i]);
                 string norm = Norm(names[i], phrases), baseNorm = Norm(baseName, phrases);
                 if (Stacks[i].Attributes == null || Stacks[i].Attributes.Count == 0)
                 {
-                    // "Falda (fasteners)" joins the other fasteners, but "(titanium)" would join a titanium helmet to titanium leg armor.
                     if (!norm.EndsWith("( " + Mat + " )", StringComparison.Ordinal)) Link("c:" + family + ">" + words[^1], i);
-                    // Last word of the name without "(...)" and materials: "Board (Oak)" -> board, "Granite" -> any rock.
                     string[] baseWords = baseNorm.Split(' ', StringSplitOptions.RemoveEmptyEntries);
                     if (baseWords.Length > 0) Link("c:" + family + ">" + baseWords[^1], i);
                 }
                 else
                 {
-                    // Material attributes ("Egg shelf (oak)", "Oak egg shelf"): names differing in exactly one word are variants.
-                    // Raw words on purpose: with materials blanked, every two-word "<metal> <thing>" clutter piece would chain together.
                     for (int w = 0; w < words.Length && words.Length > 1; w++)
                         Link("a:" + Domains[i] + ":" + family + ":" + w + ":" + string.Join(" ", words.Take(w)) + "\u0001" + string.Join(" ", words.Skip(w + 1)), i);
                 }
-                // Materials of several words ("bald cypress", "tin bronze") and mods' own metals; only within the code family,
-                // since across families a wood name is also a food ("walnut bar" would join "lead solder bar").
                 Link("v:" + family + ">" + norm, i);
                 Link("v:" + family + ">" + baseNorm, i);
                 Link("n:" + names[i], i);
-                // Same block, attributes differing only in material (Food Shelves: one eggshelf block, wood stored as an attribute;
-                // vanilla crates: type "wood-oak"). Keys like "type" stay: every clutter piece is game:clutter with its own "type".
                 if (Stacks[i].Attributes is TreeAttribute ta && ta.Count > 0) Link("m:" + KeyOf(Stacks[i]).Split('|')[0] + "|" + WithoutMaterials(ta, materialCodes), i);
-                // "Egg shelf (bald cypress)" joins "Egg shelf".
                 if (baseName != names[i]) Link("n:" + baseName, i);
             }
 
@@ -281,7 +239,6 @@ namespace JeiForVS
             foreach (List<int> m in members) groups.Add(m.ToArray());
         }
 
-        /// <summary>Sorts indices in place by the given order; ties keep A-Z.</summary>
         public void Sort(List<int> hits, SortOrder order)
         {
             if (order == SortOrder.Name) { hits.Sort(); return; }
@@ -313,7 +270,6 @@ namespace JeiForVS
         private static readonly HashSet<string> MaterialKeys = new(StringComparer.OrdinalIgnoreCase)
             { "wood", "woodtype", "material", "materials", "metal", "rock", "stone", "color", "colour" };
 
-        /// <summary>Attributes without material keys, material codes in values blanked: crate type "wood-oak" = "wood-birch".</summary>
         private static string WithoutMaterials(TreeAttribute ta, Regex materialCodes)
         {
             var copy = (TreeAttribute)ta.Clone();
@@ -323,13 +279,8 @@ namespace JeiForVS
             return materialCodes?.Replace(json, Mat) ?? json;
         }
 
-        /// <summary>Stands for one material in a name or attribute value, so variants compare equal.</summary>
         private const string Mat = "\u0002";
 
-        /// <summary>
-        /// The game's own material names: lang entries material-* (metals, woods) and rock-*, mods' included
-        /// (game:material-hadfieldsteel). Returns the lowercase names by first word, longest first, and a regex for their codes.
-        /// </summary>
         private static (Dictionary<string, List<string[]>> phrases, Regex codes) Materials(IEnumerable<KeyValuePair<string, string>> lang)
         {
             var phrases = new Dictionary<string, List<string[]>>();
@@ -352,10 +303,8 @@ namespace JeiForVS
             return (phrases, codes);
         }
 
-        /// <summary>Words of a lowercase name, brackets and commas as words of their own: "egg shelf (oak)" -> egg, shelf, (, oak, ).</summary>
         private static string[] Words(string s) => s.Replace("(", " ( ").Replace(")", " ) ").Replace(",", " , ").Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
-        /// <summary>The name with every material phrase replaced by one placeholder: "very aged oak planks" -> "\u0002 planks".</summary>
         private static string Norm(string name, Dictionary<string, List<string[]>> phrases)
         {
             string[] w = Words(name);
@@ -372,7 +321,7 @@ namespace JeiForVS
                         for (int j = 1; j < p.Length && same; j++) same = w[k + j] == p[j];
                         if (same) { len = p.Length; break; }
                     }
-                if (len > 0 && lastWasMaterial) { k += len; continue; } // "aged oak": one material
+                if (len > 0 && lastWasMaterial) { k += len; continue; }
                 if (sb.Length > 0) sb.Append(' ');
                 sb.Append(len > 0 ? Mat : w[k]);
                 lastWasMaterial = len > 0;
@@ -381,7 +330,6 @@ namespace JeiForVS
             return sb.ToString();
         }
 
-        /// <summary>"egg shelf (bald cypress)" -> "egg shelf"; other names unchanged.</summary>
         private static string WithoutParen(string name)
         {
             int paren = name.LastIndexOf(" (", StringComparison.Ordinal);
@@ -390,10 +338,6 @@ namespace JeiForVS
 
         public int GroupOf(int i) => groupOf[i];
 
-        /// <summary>
-        /// List slots for sorted hits: one per variant group, at the group's first hit. A group with two or more hits is
-        /// Closed, or Open and followed by all its hits as Members; a group with one hit is a plain Item.
-        /// </summary>
         public static List<(int index, VariantSlot kind)> Collapse(List<int> hits, System.Func<int, int> groupOf, ISet<int> open)
         {
             var byGroup = new Dictionary<int, List<int>>();
@@ -416,7 +360,6 @@ namespace JeiForVS
             return result;
         }
 
-        /// <summary>Checks name blanking and slot collapsing on fixed data. Null when fine, else what failed.</summary>
         public static string GroupingSelfCheck()
         {
             var (phrases, codes) = Materials(new Dictionary<string, string>
@@ -436,7 +379,6 @@ namespace JeiForVS
             string attrs = codes?.Replace("{ type: \"wood-baldcypress\", lidState: \"closed\", oakum: \"oak\" }", Mat);
             if (attrs != "{ type: \"wood-" + Mat + "\", lidState: \"closed\", oakum: \"" + Mat + "\" }") return "attribute codes: " + attrs;
 
-            // Groups: 0 = {10, 11, 12}, 1 = {20}. Hits sorted 11, 20, 10, 12.
             System.Func<int, int> g = i => i / 10 - 1;
             var hits = new List<int> { 11, 20, 10, 12 };
             string closed = string.Join(",", Collapse(hits, g, new HashSet<int>()));
@@ -446,7 +388,6 @@ namespace JeiForVS
             return null;
         }
 
-        /// <summary>Writes every stack with its variant group, group size, code, name and attributes (for the .jeidump command).</summary>
         public void Dump(string path)
         {
             var sb = new StringBuilder("index\tgroup\tsize\tkey\tname\n");
@@ -457,17 +398,12 @@ namespace JeiForVS
 
         public bool HasRecipe(int i) => hasRecipe == null || hasRecipe[i];
 
-        /// <summary>Marks the stack (and its key's stack) as having a recipe, for recipes added through the API.</summary>
         public void MarkHasRecipe(ItemStack s)
         {
             int i = IndexOf(s);
             if (i >= 0 && hasRecipe != null) hasRecipe[i] = true;
         }
 
-        /// <summary>
-        /// All variants of the stack's group in list order (just the stack itself when it has none or is unknown).
-        /// withRecipeOnly drops variants without a recipe, always keeping the stack itself.
-        /// </summary>
         public ItemStack[] VariantsOf(ItemStack s, bool withRecipeOnly = false)
         {
             int i = IndexOf(s);
@@ -481,7 +417,6 @@ namespace JeiForVS
             catch { return s.Collectible?.Code?.ToString() ?? ""; }
         }
 
-        /// <summary>Stable text key for a stack (bookmarks, history): item/block, code and attributes.</summary>
         public static string KeyOf(ItemStack s)
         {
             if (s?.Collectible?.Code == null) return null;
@@ -493,7 +428,6 @@ namespace JeiForVS
             return (s.Class == EnumItemClass.Block ? "b:" : "i:") + s.Collectible.Code + (attrs.Length > 0 ? "|" + attrs : "");
         }
 
-        /// <summary>Index into <see cref="Stacks"/> for a key, falling back to the plain code if the variant is gone. -1 if unknown.</summary>
         public int IndexOfKey(string key)
         {
             if (key == null) return -1;
@@ -508,16 +442,10 @@ namespace JeiForVS
 
         private static readonly Regex Markup = new("<[^>]*>", RegexOptions.Compiled);
 
-        /// <summary>Tooltip index progress, 0..1. Below 1 while it is still being built in the background.</summary>
         public float TooltipProgress => tooltips == null ? 0 : tooltipsDone / (float)Math.Max(1, Stacks.Length);
 
-        /// <summary>Raised on the main thread once every tooltip is indexed, so a # search can refresh.</summary>
         public event Action TooltipsReady;
 
-        /// <summary>
-        /// Starts building tooltip text (# search). GetHeldItemInfo for every stack takes seconds with many mods,
-        /// so it runs a few milliseconds per game tick instead of freezing the first search.
-        /// </summary>
         private void EnsureTooltips()
         {
             if (tooltips != null) return;
@@ -543,7 +471,6 @@ namespace JeiForVS
 
         private static readonly HashSet<EnumTool> Weapons = new() { EnumTool.Sword, EnumTool.Spear, EnumTool.Bow, EnumTool.Sling, EnumTool.Club, EnumTool.Crossbow, EnumTool.Firearm, EnumTool.Halberd, EnumTool.Mace, EnumTool.Javelin, EnumTool.Polearm, EnumTool.Poleaxe, EnumTool.Warhammer, EnumTool.Axe };
 
-        /// <summary>Tag names plus derived categories for $ search: block/item, tool type, weapon, food category, liquid, creative tabs.</summary>
         private void EnsureCategories()
         {
             if (categories != null) return;
@@ -573,11 +500,6 @@ namespace JeiForVS
             categories = arr;
         }
 
-        /// <summary>
-        /// JEI-style search, same prefixes as JEI. Space separated terms must all match, in any order. <c>"two words"</c> matches
-        /// the phrase, <c>@mod</c> mod id/name, <c>#text</c> tooltip, <c>$tag</c> tag or category, <c>&amp;code</c> item code, <c>-term</c> excludes,
-        /// and <c>a | b</c> matches either side. Only indices passing <paramref name="pre"/> are returned.
-        /// </summary>
         public List<int> Filter(string query, System.Func<int, bool> pre = null, IEnumerable<int> subset = null)
         {
             List<List<string>> alternatives = Parse(query);
@@ -594,7 +516,6 @@ namespace JeiForVS
             return result;
         }
 
-        /// <summary>Splits on | (outside quotes) into alternatives, each a list of lowercase terms with quotes removed.</summary>
         public static List<List<string>> Parse(string query)
         {
             var alts = new List<List<string>>();
@@ -646,7 +567,6 @@ namespace JeiForVS
             return true;
         }
 
-        /// <summary>First stack whose code path starts with any of the prefixes (game domain first), or null.</summary>
         public ItemStack FindByCodePrefix(params string[] prefixes)
         {
             foreach (string p in prefixes)

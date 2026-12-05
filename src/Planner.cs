@@ -7,20 +7,14 @@ using Vintagestory.API.Config;
 
 namespace JeiForVS
 {
-    /// <summary>
-    /// Crafting planner: what a recipe needs for N crafts, counted against your inventory, open containers and nearby
-    /// storage. Missing intermediates are expanded through a crafting-grid recipe (up to 4 levels deep). Tools (saw,
-    /// knife, hammer) are left out: crafting keeps them, so they are neither needed per craft nor ever crafted.
-    /// </summary>
     public static class Planner
     {
         public class Line
         {
             public ItemStack Stack;
-            public int Need, Have, Craft; // Craft: how many of Need you would craft instead of gather
+            public int Need, Have, Craft;
         }
 
-        /// <param name="steps">If given, gets the grid crafts to do, in order: intermediates before what they go into, the recipe itself last.</param>
         public static List<Line> Plan(JeiSystem jei, ICoreClientAPI capi, RecipeEntry entry, int crafts, List<(RecipeEntry recipe, int crafts)> steps = null)
         {
             Sources src = Sources.Gather(capi, jei.Config.StorageRadius);
@@ -30,14 +24,11 @@ namespace JeiForVS
             return Plan(entry, crafts, stock, ing => ing.Alts(jei.Items), jei.Recipes.RecipesFor, steps);
         }
 
-        /// <summary>The planning itself, on a stock count; alts gives the items an input accepts, recipesFor the recipes of an item.</summary>
         internal static List<Line> Plan(RecipeEntry entry, int crafts, Dictionary<CollectibleObject, int> stock,
             System.Func<Ing, ItemStack[]> alts, System.Func<ItemStack, List<RecipeEntry>> recipesFor, List<(RecipeEntry recipe, int crafts)> steps = null)
         {
             var lines = new List<Line>();
-            var spare = new Dictionary<CollectibleObject, int>(); // crafted beyond the need: one log makes 12 boards
-            // Items being crafted further up. A recipe that eats one of them would loop: papyrus cut out of a hand basket,
-            // planned for that same hand basket.
+            var spare = new Dictionary<CollectibleObject, int>();
             var visiting = new HashSet<CollectibleObject>();
             if (entry.Output?.Collectible != null) visiting.Add(entry.Output.Collectible);
 
@@ -48,13 +39,12 @@ namespace JeiForVS
 
             void Need(Ing ing, int qty, int depth)
             {
-                // Of the accepted items, plan with one not being crafted further up, then the one you have most of.
                 ItemStack pick = alts(ing).OrderBy(a => visiting.Contains(a.Collectible))
                     .ThenByDescending(a => stock.GetValueOrDefault(a.Collectible)).FirstOrDefault();
                 if (pick == null) return;
                 CollectibleObject c = pick.Collectible;
                 Line line = lines.Find(l => l.Stack.Collectible == c);
-                if (line == null) lines.Add(line = new Line { Stack = Ing.WithSize(pick, 1) }); // before its ingredients: reads top-down
+                if (line == null) lines.Add(line = new Line { Stack = Ing.WithSize(pick, 1) });
                 line.Need += qty;
                 int take = Math.Min(stock.GetValueOrDefault(c), qty);
                 stock[c] = stock.GetValueOrDefault(c) - take;
@@ -73,7 +63,7 @@ namespace JeiForVS
                 visiting.Add(c);
                 Expand(r, n, depth + 1);
                 visiting.Remove(c);
-                steps?.Add((r, n)); // after its own ingredients' steps
+                steps?.Add((r, n));
             }
 
             Expand(entry, Math.Max(1, crafts), 0);
@@ -81,10 +71,6 @@ namespace JeiForVS
             return lines;
         }
 
-        /// <summary>
-        /// Consumed inputs per craft: cells taking the same items are summed (a bookshelf's 7 board cells are one need of 7,
-        /// so one craft of 12 boards covers them). Tools are left out.
-        /// </summary>
         private static List<(Ing ing, int qty)> Consumed(RecipeEntry r, System.Func<Ing, ItemStack[]> alts)
         {
             var result = new List<(Ing ing, int qty)>();
@@ -101,10 +87,6 @@ namespace JeiForVS
             return result;
         }
 
-        /// <summary>
-        /// The grid recipe to craft an item with: none that only takes items being crafted further up (that would loop),
-        /// and of the rest the one with the fewest inputs you lack, the first on a tie.
-        /// </summary>
         private static RecipeEntry RecipeFor(ItemStack item, List<RecipeEntry> recipes, System.Func<Ing, ItemStack[]> alts,
             Dictionary<CollectibleObject, int> stock, HashSet<CollectibleObject> visiting)
         {
@@ -121,7 +103,6 @@ namespace JeiForVS
             return best;
         }
 
-        /// <summary>Plans the cases from the 1.0.9 screenshots on made-up items. Null when fine, else what failed.</summary>
         public static string SelfCheck()
         {
             int id = 0;
@@ -137,11 +118,11 @@ namespace JeiForVS
             {
                 [board] = new() { Grid(board, 12, Tool(saw), Use(log)) },
                 [saw] = new() { Grid(saw, 1, Use(blade), Use(stick)) },
-                [papyrus] = new() { Grid(papyrus, 2, Use(basket), Tool(knife)) }, // cutting a basket back up
+                [papyrus] = new() { Grid(papyrus, 2, Use(basket), Tool(knife)) },
                 [knife] = new() { Grid(knife, 1, Use(stick)) },
                 [stool] = new() { Cells(stool, 3, board) },
             };
-            ItemStack[] Alts(Ing ing) => ing.Fixed != null ? new[] { ing.Fixed } : Array.Empty<ItemStack>(); // tools never get here
+            ItemStack[] Alts(Ing ing) => ing.Fixed != null ? new[] { ing.Fixed } : Array.Empty<ItemStack>();
             List<RecipeEntry> For(ItemStack s) => recipes.GetValueOrDefault(s.Collectible) ?? new List<RecipeEntry>();
             string Run(RecipeEntry e, int crafts, Dictionary<CollectibleObject, int> stock)
             {
@@ -151,30 +132,22 @@ namespace JeiForVS
                     + " | " + string.Join(", ", steps.Select(x => $"{x.recipe.Output.Collectible.Code.Path} x{x.crafts}"));
             }
 
-            // Seven board cells are one need; one log makes 12; the saw is never planned, let alone crafted.
             string got = Run(Cells(shelf, 7, board), 1, new() { [board] = 1, [log] = 6, [saw] = 1 });
             if (got != "plank-birch 1/7 craft 6; log-birch 1/1 craft 0 | plank-birch x1, bookshelf x1") return "bookshelf: " + got;
-            // The only papyrus recipe eats a hand basket, the item being planned: no loop, no knife.
             got = Run(Cells(basket, 5, papyrus, 2), 1, new());
             if (got != "papyrus 0/10 craft 0 | handbasket x1") return "hand basket: " + got;
-            // Two bookshelves: 14 boards, 1 held, 13 crafted in two crafts of 12.
             got = Run(Cells(shelf, 7, board), 2, new() { [board] = 1, [log] = 6 });
             if (got != "plank-birch 1/14 craft 13; log-birch 2/2 craft 0 | plank-birch x2, bookshelf x2") return "two bookshelves: " + got;
-            // Leftovers carry over: the stool's 3 boards come from the 10 left after crafting the table's 2.
             got = Run(Grid(table, 1, Use(board), Use(board), Use(stool)), 1, new() { [log] = 5 });
             if (got != "plank-birch 0/5 craft 5; log-birch 1/1 craft 0; stool 0/1 craft 1 | plank-birch x1, stool x1, table x1") return "table: " + got;
             return null;
         }
     }
 
-    /// <summary>
-    /// Shopping list HUD for one planned recipe; recounts every 2 seconds as you gather. -1 / +1 change how many crafts
-    /// it plans; Craft crafts them into the inventory, missing intermediates first.
-    /// </summary>
     public class GuiShoppingList : HudElement
     {
         private const int MaxRows = 14;
-        private const double Top = 52;       // the item rows start under the title and the button row
+        private const double Top = 52;
         private readonly JeiSystem jei;
         private RecipeEntry entry;
         private int crafts;
@@ -184,7 +157,6 @@ namespace JeiForVS
 
         public GuiShoppingList(ICoreClientAPI capi, JeiSystem jei) : base(capi) { this.jei = jei; }
 
-        // Buttons take clicks while the cursor is free (inventory open); while you walk around, clicks go to the world.
         public override bool ShouldReceiveMouseEvents() => IsOpened() && !capi.Input.MouseGrabbed;
         public override bool ShouldReceiveKeyboardEvents() => false;
 
@@ -202,7 +174,7 @@ namespace JeiForVS
         public void Hide()
         {
             entry = null;
-            crafting = false; // a running Craft stops before its next grid load
+            crafting = false;
             if (IsOpened()) TryClose();
         }
 
@@ -256,7 +228,6 @@ namespace JeiForVS
             }
             c.AddItemSlotGrid(inv, null, 1, gridB, "items");
             SingleComposer = c.EndChildElements().Compose();
-            // The window takes clicks now: a slot click must never lift the display stack onto the cursor (a client-only ghost item).
             SingleComposer.GetSlotGrid("items").CanClickSlot = index =>
             {
                 ItemStack stack = inv[index]?.Itemstack;
@@ -274,7 +245,6 @@ namespace JeiForVS
 
         private int Step() => RecipeLayout.ShiftHeld(capi) ? 10 : 1;
 
-        // Rebuilding the composer from inside one of its own button handlers is unsafe; run it after the event.
         private void Defer(Action a) => capi.Event.EnqueueMainThreadTask(a, "jeiforvs-plan");
 
         private void Change(int delta)
@@ -290,25 +260,19 @@ namespace JeiForVS
             Planner.Plan(jei, capi, entry, crafts, steps);
             jei.EnsureInventoryOpen();
             crafting = true;
-            Compose(); // button reads "Crafting..."
+            Compose();
             RunStep(entry, steps, 0, 0);
         }
 
-        /// <summary>
-        /// One grid load of steps[i] (done of its crafts made so far): fill the grid with as many crafts as the inventory has room
-        /// for, take the output, then wait for the server's answer before the next load, which may need what this one made.
-        /// </summary>
         private void RunStep(RecipeEntry planned, List<(RecipeEntry recipe, int crafts)> steps, int i, int done)
         {
-            if (!crafting || entry != planned) return; // closed, or another recipe planned meanwhile
+            if (!crafting || entry != planned) return;
             while (i < steps.Count && done >= steps[i].crafts) { i++; done = 0; }
             if (i >= steps.Count) { Finish(null); return; }
             RecipeEntry r = steps[i].recipe;
             if (!jei.InventoryOpen) { Finish(L.T("Crafting stopped: the inventory was closed.")); return; }
             string error = AutoFill.Fill(capi, jei, r, steps[i].crafts - done, false, false, out int filled);
             if (filled == 0) { Finish(L.F("Crafting stopped at {0}: {1}", ItemIndex.SafeName(r.Output), error ?? L.T("Missing ingredients."))); return; }
-            // Counted after filling, since the ingredients that left the inventory make room too; a smaller load frees less,
-            // so count again until the output fits. Ends: every round lays out fewer crafts.
             for (int fit; (fit = AutoFill.CraftsThatFit(capi, r.Output, filled)) < filled;)
             {
                 if (fit > 0) AutoFill.Fill(capi, jei, r, fit, false, false, out filled);

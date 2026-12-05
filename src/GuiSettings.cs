@@ -3,7 +3,6 @@ using Vintagestory.API.Client;
 
 namespace JeiForVS
 {
-    /// <summary>In-game editor for the common config keys ("..." button in the item list, or .jeiconfig).</summary>
     public class GuiSettings : GuiDialog
     {
         private readonly JeiSystem jei;

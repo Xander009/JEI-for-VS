@@ -1,9 +1,3 @@
-"""Regenerates resources/assets/jeiforvs/lang/en.json from the L.T("...") / L.F("...") strings in src/.
-
-Run after adding or changing user-visible text:  python tools/gen_lang.py
-Keys must match JeiForVS.L.Key in src/L.cs (a few words of the text + FNV-1a hash).
-Other languages: copy en.json to e.g. de.json and translate the values; keep the keys and the {0} placeholders.
-"""
 import json
 import pathlib
 import re
@@ -50,7 +44,7 @@ def main():
     for cs in sorted((ROOT / 'src').glob('*.cs')):
         src = cs.read_text(encoding='utf-8')
         texts.update(unescape(m) for m in LITERAL.findall(src))
-        for block in CATEGORIES.findall(src):  # recipe category names, translated for display by L.Cat
+        for block in CATEGORIES.findall(src):
             texts.update(re.findall(r'"([^"]+)"', block))
     data = {key(t): t for t in sorted(texts)}
     out = ROOT / 'resources' / 'assets' / 'jeiforvs' / 'lang' / 'en.json'

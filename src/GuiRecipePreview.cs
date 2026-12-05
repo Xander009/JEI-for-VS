@@ -6,10 +6,6 @@ using Vintagestory.API.Config;
 
 namespace JeiForVS
 {
-    /// <summary>
-    /// Compact, non-interactive recipe card shown beside the item list while an item is hovered.
-    /// A HUD element, so it never takes focus or mouse clicks from the inventory.
-    /// </summary>
     public class GuiRecipePreview : HudElement
     {
         private readonly JeiSystem jei;
@@ -26,13 +22,12 @@ namespace JeiForVS
 
         public override bool ShouldReceiveMouseEvents() => false;
         public override bool ShouldReceiveKeyboardEvents() => false;
-        public override double DrawOrder => 0.9; // above normal dialogs, below tooltips
+        public override double DrawOrder => 0.9;
 
         public ItemStack ShownFor => IsOpened() ? shownFor : null;
         public int RecipeIndex { get; private set; }
         private double shownX, shownY;
 
-        /// <summary>Shows the next or previous recipe of the item on display. False when nothing is shown.</summary>
         public bool Cycle(int dir)
         {
             if (ShownFor == null) return false;
@@ -40,7 +35,6 @@ namespace JeiForVS
             return true;
         }
 
-        /// <summary>Shows the first recipe of <paramref name="stack"/>; offsets are in unscaled GUI units from the list edge.</summary>
         public void Show(ItemStack stack, double listOuterWidth, double mouseY, int recipeIndex = 0)
         {
             List<RecipeEntry> recipes = jei.Recipes.RecipesFor(stack);
