@@ -4,7 +4,7 @@
   "name": "JEI for VS",
   "description": "Fast item list and recipe viewer, inspired by Just Enough Items (not affiliated). Opens with your inventory: search any item, R for recipes, U for uses.",
   "authors": ["Alex"],
-  "version": "1.0.15",
+  "version": "1.0.16",
   "dependencies": {
     "game": "1.22.7"
   },
